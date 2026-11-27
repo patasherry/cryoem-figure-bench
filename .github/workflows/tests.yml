@@ -1,0 +1,90 @@
+name: Test suite
+
+# Runs every browser suite on the PR's version of the app and on main, check by check,
+# posts the comparison as one comment on the PR, and fails on a regression or a new failing check.
+# A new suite (tests/suites/NN_name.js) is picked up automatically.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '*.html'
+      - 'tests/**'
+      - '.github/workflows/tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - '*.html'
+      - 'tests/**'
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright
+        working-directory: tests
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Compare with main
+        id: cmp
+        working-directory: tests
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.event.pull_request.base.ref) || 'HEAD~1' }}
+        run: |
+          set +e
+          node compare.js; code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          { echo '<!-- test-suite-report -->'; cat results/compare.md; echo; echo "Full results: [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"; } > results/report.md
+          cat results/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: tests/results/
+          if-no-files-found: ignore
+      - name: Post or update the PR comment
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq '.[] | select(.body | contains("<!-- test-suite-report -->")) | .id' | head -1)
+          if [ -n "$id" ]; then gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@tests/results/report.md >/dev/null
+          else gh api "repos/$REPO/issues/$PR/comments" -F body=@tests/results/report.md >/dev/null; fi
+      - name: Fail on regressions or new failing checks
+        if: steps.cmp.outputs.code != '0'
+        run: exit 1
+
+  codemap-current:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Every section has a purpose in docs/CODEMAP.md
+        run: |
+          node tests/tools/codemap.js --plain | tee /tmp/map.md
+          if grep -q 'TODO: describe' /tmp/map.md; then echo "::error::A new section marker has no purpose in docs/CODEMAP.md. Add a row for it."; exit 1; fi

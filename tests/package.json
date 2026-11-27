@@ -1,0 +1,12 @@
+{
+  "name": "cryoem-figure-bench-tests",
+  "private": true,
+  "description": "Browser test suite for Cryo-EM Processing Bench",
+  "scripts": {
+    "test": "node run.js",
+    "compare": "node compare.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.64.1"
+  }
+}

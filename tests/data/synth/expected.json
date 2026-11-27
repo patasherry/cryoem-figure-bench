@@ -1,0 +1,42 @@
+{
+  "final": "J14",
+  "path": [
+    "J1",
+    "J2",
+    "J3",
+    "J4",
+    "J5",
+    "J6",
+    "J7",
+    "J8",
+    "J9",
+    "J10",
+    "J11",
+    "J12",
+    "J13",
+    "J14"
+  ],
+  "side": [
+    "J15",
+    "J16"
+  ],
+  "edge_counts": {
+    "J4>J5": 4390,
+    "J6>J7": 1744210,
+    "J8>J9": 912455,
+    "J10>J11": 512004
+  },
+  "fsc_box": 64,
+  "fsc_apix": 1.06,
+  "fsc_res_A": {
+    "fsc_nomask": 3.3985,
+    "fsc_loosemask": 2.9499,
+    "fsc_tightmask": 2.6963,
+    "fsc_noisesub": 2.6435
+  },
+  "fsc_default": "fsc_noisesub",
+  "cs_rows": {
+    "J4_exposures_accepted.cs": 4390,
+    "J4_000_exposures_accepted.cs": 4000
+  }
+}

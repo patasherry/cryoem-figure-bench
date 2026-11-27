@@ -1,0 +1,76 @@
+{
+  "project_uid": "P1",
+  "uid": "J8",
+  "uid_num": 8,
+  "type": "select_2D",
+  "title": "Select 2D Classes",
+  "status": "completed",
+  "version": "v4.7.1",
+  "created_at": "2026-10-05T09:00:00Z",
+  "parents": [
+    "J7"
+  ],
+  "children": [
+    "J9",
+    "J10"
+  ],
+  "input_slot_groups": [
+    {
+      "name": "particles",
+      "type": "particle",
+      "connections": [
+        {
+          "job_uid": "J7",
+          "group_name": "particles",
+          "type": "particle"
+        }
+      ]
+    },
+    {
+      "name": "templates",
+      "type": "template",
+      "connections": [
+        {
+          "job_uid": "J7",
+          "group_name": "class_averages",
+          "type": "template"
+        }
+      ]
+    }
+  ],
+  "output_result_groups": [
+    {
+      "uid": "J8-G1",
+      "name": "particles_selected",
+      "title": "Particles Selected",
+      "type": "particle",
+      "num_items": 912455,
+      "passthrough": false
+    },
+    {
+      "uid": "J8-G2",
+      "name": "particles_excluded",
+      "title": "Particles Excluded",
+      "type": "particle",
+      "num_items": 831755,
+      "passthrough": false
+    },
+    {
+      "uid": "J8-G3",
+      "name": "templates_selected",
+      "title": "Templates Selected",
+      "type": "template",
+      "num_items": 31,
+      "passthrough": false
+    },
+    {
+      "uid": "J8-G4",
+      "name": "templates_excluded",
+      "title": "Templates Excluded",
+      "type": "template",
+      "num_items": 69,
+      "passthrough": false
+    }
+  ],
+  "params_spec": {}
+}

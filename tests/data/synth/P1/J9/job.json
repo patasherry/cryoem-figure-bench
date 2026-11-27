@@ -1,0 +1,84 @@
+{
+  "project_uid": "P1",
+  "uid": "J9",
+  "uid_num": 9,
+  "type": "homo_abinit",
+  "title": "Ab-Initio Reconstruction",
+  "status": "completed",
+  "version": "v4.7.1",
+  "created_at": "2026-10-05T09:00:00Z",
+  "parents": [
+    "J8"
+  ],
+  "children": [
+    "J10"
+  ],
+  "input_slot_groups": [
+    {
+      "name": "particles",
+      "type": "particle",
+      "connections": [
+        {
+          "job_uid": "J8",
+          "group_name": "particles_selected",
+          "type": "particle"
+        }
+      ]
+    }
+  ],
+  "output_result_groups": [
+    {
+      "uid": "J9-G1",
+      "name": "particles_class_0",
+      "title": "Particles Class 0",
+      "type": "particle",
+      "num_items": 401233,
+      "passthrough": false
+    },
+    {
+      "uid": "J9-G2",
+      "name": "particles_class_1",
+      "title": "Particles Class 1",
+      "type": "particle",
+      "num_items": 288112,
+      "passthrough": false
+    },
+    {
+      "uid": "J9-G3",
+      "name": "particles_class_2",
+      "title": "Particles Class 2",
+      "type": "particle",
+      "num_items": 223110,
+      "passthrough": false
+    },
+    {
+      "uid": "J9-G4",
+      "name": "volume_class_0",
+      "title": "Volume Class 0",
+      "type": "volume",
+      "num_items": 1,
+      "passthrough": false
+    },
+    {
+      "uid": "J9-G5",
+      "name": "volume_class_1",
+      "title": "Volume Class 1",
+      "type": "volume",
+      "num_items": 1,
+      "passthrough": false
+    },
+    {
+      "uid": "J9-G6",
+      "name": "volume_class_2",
+      "title": "Volume Class 2",
+      "type": "volume",
+      "num_items": 1,
+      "passthrough": false
+    }
+  ],
+  "params_spec": {
+    "abinit_K": {
+      "value": 3
+    }
+  }
+}

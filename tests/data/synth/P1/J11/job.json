@@ -1,0 +1,64 @@
+{
+  "project_uid": "P1",
+  "uid": "J11",
+  "uid_num": 11,
+  "type": "nonuniform_refine_new",
+  "title": "Non-uniform Refinement",
+  "status": "completed",
+  "version": "v4.7.1",
+  "created_at": "2026-10-06T09:00:00Z",
+  "parents": [
+    "J10"
+  ],
+  "children": [
+    "J12",
+    "J13"
+  ],
+  "input_slot_groups": [
+    {
+      "name": "particles",
+      "type": "particle",
+      "connections": [
+        {
+          "job_uid": "J10",
+          "group_name": "particles_class_0",
+          "type": "particle"
+        }
+      ]
+    },
+    {
+      "name": "volume",
+      "type": "volume",
+      "connections": [
+        {
+          "job_uid": "J10",
+          "group_name": "volume_class_0",
+          "type": "volume"
+        }
+      ]
+    }
+  ],
+  "output_result_groups": [
+    {
+      "uid": "J11-G1",
+      "name": "particles",
+      "title": "Particles",
+      "type": "particle",
+      "num_items": 512004,
+      "passthrough": false
+    },
+    {
+      "uid": "J11-G2",
+      "name": "volume",
+      "title": "Volume",
+      "type": "volume",
+      "num_items": 1,
+      "passthrough": false
+    }
+  ],
+  "params_spec": {
+    "refine_symmetry": {
+      "value": "C2"
+    }
+  }
+}

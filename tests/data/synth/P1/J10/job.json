@@ -1,0 +1,87 @@
+{
+  "project_uid": "P1",
+  "uid": "J10",
+  "uid_num": 10,
+  "type": "hetero_refine",
+  "title": "Heterogeneous Refinement",
+  "status": "completed",
+  "version": "v4.7.1",
+  "created_at": "2026-10-06T09:00:00Z",
+  "parents": [
+    "J8",
+    "J9"
+  ],
+  "children": [
+    "J11",
+    "J16"
+  ],
+  "input_slot_groups": [
+    {
+      "name": "particles",
+      "type": "particle",
+      "connections": [
+        {
+          "job_uid": "J8",
+          "group_name": "particles_selected",
+          "type": "particle"
+        }
+      ]
+    },
+    {
+      "name": "volume",
+      "type": "volume",
+      "connections": [
+        {
+          "job_uid": "J9",
+          "group_name": "volume_class_0",
+          "type": "volume"
+        },
+        {
+          "job_uid": "J9",
+          "group_name": "volume_class_1",
+          "type": "volume"
+        },
+        {
+          "job_uid": "J9",
+          "group_name": "volume_class_2",
+          "type": "volume"
+        }
+      ]
+    }
+  ],
+  "output_result_groups": [
+    {
+      "uid": "J10-G1",
+      "name": "particles_class_0",
+      "title": "Particles Class 0",
+      "type": "particle",
+      "num_items": 512004,
+      "passthrough": false
+    },
+    {
+      "uid": "J10-G2",
+      "name": "particles_class_1",
+      "title": "Particles Class 1",
+      "type": "particle",
+      "num_items": 220300,
+      "passthrough": false
+    },
+    {
+      "uid": "J10-G3",
+      "name": "particles_class_2",
+      "title": "Particles Class 2",
+      "type": "particle",
+      "num_items": 180151,
+      "passthrough": false
+    },
+    {
+      "uid": "J10-G4",
+      "name": "volume_class_0",
+      "title": "Volume Class 0",
+      "type": "volume",
+      "num_items": 1,
+      "passthrough": false
+    }
+  ],
+  "params_spec": {}
+}
