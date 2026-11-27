@@ -10,7 +10,9 @@ const args = process.argv.slice(2), pick = args.length ? all.filter(f => args.so
 const BASE = process.env.BASE || 'origin/main';
 let baseApp = BASE;
 if (!fs.existsSync(BASE)) {
-  const rel = path.relative(execSync('git rev-parse --show-toplevel', {cwd: __dirname}).toString().trim(), APP).split(path.sep).join('/');
+  const top = execSync('git rev-parse --show-toplevel', {cwd: __dirname}).toString().trim();
+  let rel = path.relative(top, APP).split(path.sep).join('/');
+  if (rel.startsWith('..')) rel = fs.readdirSync(top).find(f => /\.html$/.test(f)) || rel;   // APP outside the repo: compare with the repo's app on BASE
   baseApp = path.join(os.tmpdir(), 'cfb-base-' + process.pid + '.html');
   try { fs.writeFileSync(baseApp, execSync('git show ' + BASE + ':' + rel, {cwd: __dirname, maxBuffer: 1 << 28})); }
   catch (e) { console.log('No baseline at ' + BASE + ':' + rel + ' (new file?). Comparing against nothing.'); baseApp = null; }
