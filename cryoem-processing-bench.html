@@ -210,7 +210,7 @@ function parseCs(buf, wantCtf) {
   for (let i = 0; i < rows; i++) {
     const r = d0 + i * stride;
     if (cf) { const v = rdF(cf, r); if (isFinite(v) && v > 0) fits.push(v); }
-    if (d1 && d2) { const v1 = rdF(d1, r), v2 = rdF(d2, r); if (isFinite(v1) && isFinite(v2) && v1 + v2 > 0) dfs.push((v1 + v2) / 20000); }
+    if (d1 && d2) { const v1 = rdF(d1, r), v2 = rdF(d2, r), u = isFinite(v1 + v2) ? (v1 + v2) / 20000 : v1 / 20000 + v2 / 20000; if (isFinite(v1) && isFinite(v2) && isFinite(u) && u > 0) dfs.push(u); }
     else if (d1 || d2) { const v = rdF(d1 || d2, r); if (isFinite(v) && v > 0) dfs.push(v / 10000); }
   }
   const pct = (a, q) => { if (!a.length) return null; const k = q * (a.length - 1), lo = Math.floor(k), hi = Math.ceil(k); return +(a[lo] + (a[hi] - a[lo]) * (k - lo)).toFixed(6); };
@@ -469,14 +469,14 @@ const STAGES = [
   ['CTF / motion refinement', /reference_motion|ctf_refine|exposure_group/],
   ['Motion correction', /motion_correction|patch_motion|motioncor|micrograph_denois|denoise_micrograph/],
   ['CTF estimation', /ctf_estimation|patch_ctf|ctffind|gctf/],
-  ['Exposure curation', /curate_exposures|exposure_sets|(?:rtp|live).*exposure|exposure_export|export_exposures?|rtp_worker|junk_detect|detect_junk|micrograph_junk|denois/],
+  ['Exposure curation', /curate_exposures|exposure_sets|(?:rtp|live).*exposure|exposure_export|export_exposures?|rtp_worker|junk_detect|detect_junk|micrograph_junk/],
   ['Particle picking', /picker|topaz|inspect_picks|manual_pick|filament/],
   ['Extraction', /extract|downsample|restack|(?:rtp|live).*particle|particle_export|export_particles?|live_export|particle_sets|remove_duplicates|dedup|subset|filter_by_stat|by_stat|curate_particles/],
   ['2D classification', /class_?2d|select_?2d|auto_select_2d|rebalance/],
   ['Ab-initio', /abinit/],
-  ['3D classification', /hetero_refine|class_?3d|var_?3d|3d_?va|3d_?var|sym_expand|symmetry_expan|subtract|(?:3d)?flex(?!_?reconstruct)/],
+  ['3D classification', /hetero_refine|class_?3d|var_?3d|3d_?va|3d_?var|sym_expand|symmetry_expan|subtract|(?:3d)?flex(?!.*reconstruct)/],
   ['Refinement', /refine|reconstruct/],
-  ['Post-processing', /sharpen|local_resolution|local_filter|validation|deepemhancer|resolog|threedfsc|volume_tools|mask|orientation_diagnostics|orient_diag|cfar/],
+  ['Post-processing', /sharpen|local_resolution|local_filter|validation|deepemhancer|resolog|threedfsc|volume_tools|mask|orientation_diagnostics|orient_diag|cfar|reslog|volume_denois|denois/],
   ['Model fit', /model|chimera|phenix/]];
 const MANUAL_STAGES = [['Import', 'import_movies', 'exposure'], ['Motion correction', 'patch_motion_correction', 'exposure'], ['CTF estimation', 'patch_ctf_estimation', 'exposure'],
   ['Exposure curation', 'curate_exposures', 'exposure'], ['Particle picking', 'blob_picker', 'particle'], ['Extraction', 'extract_micrographs', 'particle'],

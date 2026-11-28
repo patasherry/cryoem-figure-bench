@@ -191,9 +191,18 @@ suite('35_ctf_stats', async ({check, attempt, open, H, allJobs, syn, EXP, overla
     await o.p.waitForTimeout(250);
     const cB = parseCtfCard(await h.cardText('J3'));
 
+    await o.p.click('#clearBtn');
+    const bigF8Cs = makeNpy(2, [['ctf/ctf_fit_to_A', '<f8'], ['ctf/df1_A', '<f8'], ['ctf/df2_A', '<f8']], () => ({
+      'ctf/ctf_fit_to_A': 3.50, 'ctf/df1_A': 1e308, 'ctf/df2_A': 1e308
+    }));
+    await o.p.setInputFiles('#fileIn', [jobBuf('J3_job.json', {...j3df1, output_result_groups: [{name: 'exposures', type: 'exposure', num_items: 2, passthrough: false}]}), memFile('J3_exposures.cs', bigF8Cs)]);
+    await o.p.waitForTimeout(200);
+    const txtBig = await h.cardText('J3');
+
     const ok = !txtA.includes('NaN') && near(cA.fit, 3.40, 0.05) && near(cA.df5, 1.06, 0.05) && near(cA.df95, 2.14, 0.05) &&
-      near(cB.fit, 4.25, 0.05) && near(cB.df5, 0.96, 0.05) && near(cB.df95, 2.04, 0.05) && o.errs.length === 0;
-    check('dtype-v2-f8-subshape-nan-df1only', ok, JSON.stringify({txtA, cA, cB, errs: o.errs}));
+      near(cB.fit, 4.25, 0.05) && near(cB.df5, 0.96, 0.05) && near(cB.df95, 2.04, 0.05) &&
+      !txtBig.includes('NaN') && !txtBig.includes('Infinity') && /1e\+304/.test(txtBig) && o.errs.length === 0;
+    check('dtype-v2-f8-subshape-nan-df1only', ok, JSON.stringify({txtA, cA, cB, txtBig, errs: o.errs}));
   });
 
   // 7. Rejected, incomplete, and particle .cs files never show CTF stats on cards
@@ -282,18 +291,21 @@ suite('35_ctf_stats', async ({check, attempt, open, H, allJobs, syn, EXP, overla
       ['J1', 'rtp_exposure_export', 'Exposure curation'],
       ['J2', 'micrograph_denoiser', 'Motion correction'],
       ['J3', 'micrograph_junk_detector', 'Exposure curation'],
-      ['J4', 'rtp_particle_export', 'Extraction'],
-      ['J5', 'particle_sets', 'Extraction'],
-      ['J6', 'remove_duplicates', 'Extraction'],
-      ['J7', 'subset_particles_by_stat', 'Extraction'],
-      ['J8', 'homo_abinit_refine', 'Ab-initio'],
-      ['J9', 'var_3D_disp', '3D classification'],
-      ['J10', 'flex_data_prep', '3D classification'],
-      ['J11', 'flex_train', '3D classification'],
-      ['J12', 'flex_reconstruct', 'Refinement'],
-      ['J13', 'orientation_diagnostics', 'Post-processing'],
-      ['J14', 'sym_expand', '3D classification'],
-      ['J15', 'particle_subtract', '3D classification'],
+      ['J4', 'topaz_denoise', 'Particle picking'],
+      ['J5', 'rtp_particle_export', 'Extraction'],
+      ['J6', 'particle_sets', 'Extraction'],
+      ['J7', 'remove_duplicates', 'Extraction'],
+      ['J8', 'subset_particles_by_stat', 'Extraction'],
+      ['J9', 'homo_abinit_refine', 'Ab-initio'],
+      ['J10', 'var_3D_disp', '3D classification'],
+      ['J11', 'flex_data_prep', '3D classification'],
+      ['J12', 'flex_train', '3D classification'],
+      ['J13', 'flex_reconstruct', 'Refinement'],
+      ['J14', 'flex_highres_reconstruct', 'Refinement'],
+      ['J15', 'orientation_diagnostics', 'Post-processing'],
+      ['J16', 'volume_denoiser', 'Post-processing'],
+      ['J17', 'sym_expand', '3D classification'],
+      ['J18', 'particle_subtract', '3D classification'],
     ];
     const files = v5Types.map(([uid, type], idx) => jobBuf(uid + '_job.json', {
       uid, type, title: type, status: 'completed',
@@ -306,8 +318,8 @@ suite('35_ctf_stats', async ({check, attempt, open, H, allJobs, syn, EXP, overla
     const stgs = await o.p.$$eval('#jobList li', ls => Object.fromEntries(ls.map(li => [li.dataset.job, li.querySelector('.stg').textContent])));
     const fin = await o.p.$eval('#finalSel', el => el.value);
     const bad = v5Types.filter(([uid, , expStg]) => stgs[uid] !== expStg || stgs[uid] === 'Other');
-    // J14 (sym_expand) and J15 (particle_subtract) are not in LATE, so defaultFinal picks J13 (orientation_diagnostics, Post-processing)
-    check('v5-stages', Object.keys(stgs).length === v5Types.length && bad.length === 0 && fin === 'J13' && o.errs.length === 0,
+    // J17 (sym_expand) and J18 (particle_subtract) are not in LATE, so defaultFinal picks J16 (volume_denoiser, Post-processing)
+    check('v5-stages', Object.keys(stgs).length === v5Types.length && bad.length === 0 && fin === 'J16' && o.errs.length === 0,
       JSON.stringify({stgs, bad, fin, errs: o.errs}));
   });
 
