@@ -209,4 +209,60 @@ suite('55_local_files', async ({check, attempt, open, H, allJobs, syn, EXP}) => 
     check('manual-delete-fsc', ok, [cAfter3.join(','), t1, resAfter3, noteAfter3, noteEmpty].join(' | '));
   });
   await o.close();
+
+  // 7. Appending manual steps (+ Add step) onto a loaded job.json workflow chains onto the final job and supports middle/tail delete
+  o = await open(); h = H(o.p);
+  await attempt('manual-hybrid-append', async () => {
+    await h.loadFiles(allJobs().concat([syn('J13_map_sharp.mrc'), syn('J13_fsc.txt'), syn('model_fit.pdb')]));
+    await o.p.click('#stepToggle', {timeout: 2500});
+    await o.p.selectOption('#stepStage', 'Post-processing');
+    await o.p.fill('#stepTitle', 'Local sharpening');
+    await o.p.fill('#stepCount', '256002');
+    await o.p.fill('#stepParams', 'local mask');
+    await o.p.click('#stepAdd');
+
+    await o.p.selectOption('#stepStage', 'Post-processing');
+    await o.p.fill('#stepTitle', 'Local filter');
+    await o.p.fill('#stepCount', '');
+    await o.p.fill('#stepParams', 'B-factor');
+    await o.p.click('#stepAdd');
+
+    const wantFull = EXP.path.concat(['J17', 'J18', 'fit']);
+    const cardsAdd = await h.cards();
+    const flow9 = await h.flowText('J9'), flow17 = await h.flowText('J17'), flow18 = await h.flowText('J18');
+    const card13 = await h.cardText('J13'), card17 = await h.cardText('J17'), card18 = await h.cardText('J18');
+    const footAdd = await o.p.$eval('#paper svg text.footnote', t => t.textContent);
+    const svgStr = (await h.download('#saveSvg')).buf.toString();
+    const svgCards = [...svgStr.matchAll(/<g class="card" data-job="([^"]+)"/g)].map(m => m[1]);
+
+    const beforeSvg = await h.svg(), projDl = await h.download('#projSave');
+    const projObj = JSON.parse(projDl.buf.toString());
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'hybrid.json', mimeType: 'application/json', buffer: projDl.buf});
+    await o.p.waitForTimeout(300);
+    const afterSvg = await h.svg();
+
+    await o.p.click('#jobList li[data-job="J17"]');
+    await o.p.click('#stepDel');
+    const cardsMid = await h.cards(), warnsMid = await h.warnings();
+
+    await o.p.click('#jobList li[data-job="J18"]');
+    await o.p.click('#stepDel');
+    const cardsDel = await h.cards(), finDel = await o.p.$eval('#finalSel', s => s.value), warnsDel = await h.warnings();
+
+    const ok = JSON.stringify(cardsAdd) === JSON.stringify(wantFull) &&
+      svgStr.startsWith('<?xml') && JSON.stringify(svgCards) === JSON.stringify(wantFull) &&
+      flow9 === '912,455 particles (52.3%)' &&
+      flow17 === '256,002 particles (50.0%)' && flow18 === null &&
+      card13.includes('Resolution ' + EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å') &&
+      card17.includes('Local sharpening') && card17.includes('local mask') &&
+      card18.includes('Local filter') && card18.includes('B-factor') &&
+      footAdd.startsWith(EXP.side.length + ' other jobs not on the path to J18') &&
+      projObj.schemaVersion === 1 && afterSvg === beforeSvg &&
+      JSON.stringify(cardsMid) === JSON.stringify(EXP.path.concat(['J18', 'fit'])) && warnsMid.length === 0 &&
+      JSON.stringify(cardsDel) === JSON.stringify(EXP.path.concat(['fit'])) &&
+      finDel === EXP.final && warnsDel.length === 0 && o.errs.length === 0;
+    check('manual-hybrid-append', ok, [cardsAdd.join(','), flow17, flow18, footAdd, cardsMid.join(','), cardsDel.join(','), finDel, warnsMid.join(';'), warnsDel.join(';')].join(' | '));
+  });
+  await o.close();
 });
