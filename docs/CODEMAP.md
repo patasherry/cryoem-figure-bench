@@ -46,4 +46,4 @@
 
 - `localStorage` key `cfb-opt`.
 - Project JSON: `app: 'Cryo-EM Processing Bench'`, `schemaVersion` (raise it and upgrade old files when the format changes).
-- Element ids used by the tests: `#fileIn`, `#dirIn`, `#exampleBtn`, `#finalSel`, `#jobList`, `#jobDetail`, `#warnings`, `#fscCurve`, `#fscBox`, `#fscApix`, `#fscRes`, `#fscNote`, `#imgList`, `#fitModel`, `#fitCC`, `#fitNote`, `#pdbNote`, `#o-*`, `#saveSvg`, `#savePng`, `#projSave`, `#projOpen`, `#clearBtn`, `#paper`. Figure classes: `g.card[data-job]`, `text.flow[data-job]`, `g.fsc`, `text.fscLabel`, `text.footnote`.
+- Element ids used by the tests: `#fileIn`, `#dirIn`, `#exampleBtn`, `#finalSel`, `#jobList`, `#jobDetail`, `#stepBox`, `#stepToggle`, `#stepStage`, `#stepTitle`, `#stepCount`, `#stepUnit`, `#stepParams`, `#stepAdd`, `#stepSave`, `#stepDel`, `#warnings`, `#fscCurve`, `#fscBox`, `#fscApix`, `#fscRes`, `#fscNote`, `#imgList`, `#fitModel`, `#fitCC`, `#fitNote`, `#pdbNote`, `#o-*`, `#saveSvg`, `#savePng`, `#projSave`, `#projOpen`, `#clearBtn`, `#paper`. Figure classes: `g.card[data-job]`, `text.flow[data-job]`, `g.fsc`, `text.fscLabel`, `text.footnote`.

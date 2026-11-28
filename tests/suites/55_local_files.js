@@ -72,4 +72,270 @@ suite('55_local_files', async ({check, attempt, open, H, allJobs, syn, EXP}) => 
     check('with-jobgraph', JSON.stringify(c) === JSON.stringify(EXP.path.concat(['fit'])) && t.includes(P.residues + ' residues'), c.join(','));
   });
   await o.close();
+
+  // 5. Manual workflow step builder (+ Add step): build, attach local MRC+FSC+PDB, edit/delete, and round-trip without job.json
+  o = await open(); h = H(o.p);
+  await attempt('manual-steps-cards', async () => {
+    await o.p.click('#stepToggle', {timeout: 3000});
+    await o.p.selectOption('#stepStage', 'Import');
+    await o.p.fill('#stepTitle', 'Import movies');
+    await o.p.fill('#stepCount', '4812');
+    await o.p.click('#stepAdd');
+
+    await o.p.selectOption('#stepStage', 'Exposure curation');
+    await o.p.fill('#stepTitle', 'Curate exposures');
+    await o.p.fill('#stepCount', '4390');
+    await o.p.click('#stepAdd');
+
+    await o.p.selectOption('#stepStage', 'Refinement');
+    await o.p.fill('#stepTitle', 'NU refinement');
+    await o.p.fill('#stepCount', '512004');
+    await o.p.fill('#stepParams', 'C2 symmetry');
+    await o.p.click('#stepAdd');
+
+    const c = await h.cards(), t1 = await h.cardText('J1'), f2 = await h.flowText('J2'), f3 = await h.flowText('J3'), t3 = await h.cardText('J3');
+    const ok = JSON.stringify(c) === JSON.stringify(['J1', 'J2', 'J3']) &&
+      t1.includes('4,812 micrographs') && f2 === '4,390 micrographs (91.2%)' &&
+      f3 === '512,004 particles' && t3.includes('C2 symmetry');
+    check('manual-steps-cards', ok, [c.join(','), t1, f2, f3, t3].join(' || '));
+  });
+  await attempt('manual-attach-files', async () => {
+    await o.p.setInputFiles('#fileIn', [
+      {name: 'refined_map.mrc', mimeType: 'application/octet-stream', buffer: fs.readFileSync(syn('J13_map_sharp.mrc'))},
+      {name: 'refined_fsc.txt', mimeType: 'text/plain', buffer: fs.readFileSync(syn('J13_fsc.txt'))},
+      {name: 'model_fit.pdb', mimeType: 'text/plain', buffer: fs.readFileSync(syn('model_fit.pdb'))},
+    ]);
+    await o.p.waitForTimeout(250);
+    const c = await h.cards(), t3 = await h.cardText('J3'), tf = await h.cardText('fit');
+    const ok = JSON.stringify(c) === JSON.stringify(['J1', 'J2', 'J3', 'fit']) &&
+      t3.includes(EXP.fsc_apix + ' Å/px') && t3.includes('Resolution ' + EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å') &&
+      tf.includes('Model: ' + P.id);
+    check('manual-attach-files', ok, c.join(',') + ' | ' + t3);
+  });
+  await attempt('manual-edit-delete', async () => {
+    await o.p.click('#jobList li[data-job="J2"]', {timeout: 3000});
+    await o.p.fill('#stepCount', '4400');
+    await o.p.click('#stepSave');
+    const f2 = await h.flowText('J2');
+    await o.p.selectOption('#stepStage', 'Post-processing');
+    await o.p.fill('#stepTitle', 'Sharpen');
+    await o.p.fill('#stepCount', '');
+    await o.p.click('#stepAdd');
+    const with4 = await h.cards();
+    await o.p.click('#jobList li[data-job="J4"]');
+    await o.p.click('#stepDel');
+    const afterDel = await h.cards();
+    check('manual-edit-delete', f2 === '4,400 micrographs (91.4%)' && with4.includes('J4') && JSON.stringify(afterDel) === JSON.stringify(['J1', 'J2', 'J3', 'fit']), f2 + ' | ' + afterDel.join(','));
+  });
+  await attempt('manual-roundtrip', async () => {
+    const before = await h.svg(), projDl = await h.download('#projSave');
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'manual.json', mimeType: 'application/json', buffer: projDl.buf});
+    await o.p.waitForTimeout(300);
+    const after = await h.svg();
+    check('manual-roundtrip', after === before && after.includes('4,400 micrographs (91.4%)') && after.includes('C2 symmetry'), 'manual workflow roundtrip mismatch');
+  });
+  await o.close();
+
+  // 6. Edge cases: #stepUnit sync on auto/blank-count steps, Jxx_-prefixed files on manual steps, and #stepDel FSC cleanup
+  o = await open(); h = H(o.p);
+  await attempt('manual-unit-sync', async () => {
+    await h.loadFiles([syn('J13_map_sharp.mrc')]);
+    await o.p.click('#jobList li[data-job="J13"]', {timeout: 3000});
+    const uAuto = await o.p.$eval('#stepUnit', s => s.value);
+    await o.p.fill('#stepCount', '512004', {timeout: 3000});
+    await o.p.click('#stepSave', {timeout: 3000});
+    const tAuto = await h.cardText('J13');
+
+    await o.p.click('#clearBtn');
+    if (!(await o.p.$eval('#stepBox', d => d.open))) await o.p.click('#stepToggle', {timeout: 3000});
+    await o.p.selectOption('#stepStage', 'Import');
+    await o.p.fill('#stepTitle', 'Import movies');
+    await o.p.fill('#stepCount', '1000');
+    await o.p.click('#stepAdd');
+    await o.p.selectOption('#stepStage', 'Refinement');
+    await o.p.fill('#stepTitle', 'NU refinement');
+    await o.p.fill('#stepCount', '');
+    await o.p.click('#stepAdd');
+    await o.p.click('#jobList li[data-job="J1"]');
+    await o.p.click('#jobList li[data-job="J2"]');
+    const uBlank = await o.p.$eval('#stepUnit', s => s.value);
+    await o.p.fill('#stepCount', '50000');
+    await o.p.click('#stepSave');
+    const f2 = await h.flowText('J2');
+    check('manual-unit-sync', uAuto === 'particle' && tAuto.includes('512,004 particles') && uBlank === 'particle' && f2 === '50,000 particles', [uAuto, tAuto, uBlank, f2].join(' | '));
+  });
+  await attempt('manual-prefixed-files', async () => {
+    await o.p.click('#clearBtn');
+    if (!(await o.p.$eval('#stepBox', d => d.open))) await o.p.click('#stepToggle', {timeout: 3000});
+    await o.p.selectOption('#stepStage', 'Import');
+    await o.p.fill('#stepTitle', 'Import movies');
+    await o.p.fill('#stepCount', '4812');
+    await o.p.click('#stepAdd');
+    await o.p.selectOption('#stepStage', 'Exposure curation');
+    await o.p.fill('#stepTitle', 'Curate exposures');
+    await o.p.fill('#stepCount', '4390');
+    await o.p.click('#stepAdd');
+    await o.p.selectOption('#stepStage', 'Refinement');
+    await o.p.fill('#stepTitle', 'NU refinement');
+    await o.p.fill('#stepCount', '512004');
+    await o.p.fill('#stepParams', 'C2 symmetry');
+    await o.p.click('#stepAdd');
+
+    await h.loadFiles([syn('J13_map_sharp.mrc'), syn('J13_fsc.txt'), syn('J7_2D_classes.png')]);
+    const c = await h.cards(), t3 = await h.cardText('J3'), r = parseFloat(await h.text('#fscRes'));
+    const imgSel = await o.p.$eval('#imgList select[data-img="0"]', s => s.value);
+    const proj = JSON.parse((await h.download('#projSave')).buf.toString());
+    const ok = JSON.stringify(c) === JSON.stringify(['J1', 'J2', 'J3']) &&
+      t3.includes(EXP.fsc_apix + ' Å/px') && t3.includes('box ' + EXP.fsc_box + ' px') &&
+      t3.includes('Resolution ' + EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å') &&
+      near(r, EXP.fsc_res_A[EXP.fsc_default], 0.006) && imgSel === '' &&
+      JSON.stringify(Object.keys(proj.maps)) === JSON.stringify(['J3']) && proj.images[0].job === '';
+    check('manual-prefixed-files', ok, [c.join(','), t3, r, imgSel, Object.keys(proj.maps).join(','), proj.images[0].job].join(' | '));
+  });
+  await attempt('manual-delete-fsc', async () => {
+    await o.p.click('#jobList li[data-job="J3"]', {timeout: 3000});
+    await o.p.click('#stepDel', {timeout: 3000});
+    const cAfter3 = await h.cards(), t1 = await h.cardText('J1'), t2 = await h.cardText('J2');
+    const resAfter3 = await h.text('#fscRes'), noteAfter3 = await h.text('#fscNote');
+    await o.p.click('#jobList li[data-job="J2"]');
+    await o.p.click('#stepDel');
+    await o.p.click('#jobList li[data-job="J1"]');
+    await o.p.click('#stepDel');
+    const noteEmpty = await h.text('#fscNote');
+    const ok = JSON.stringify(cAfter3) === JSON.stringify(['J1', 'J2']) &&
+      !t1.includes('Resolution') && !t2.includes('Resolution') &&
+      resAfter3 === '–' && noteAfter3 === '' && noteEmpty === '' && !noteEmpty.includes('→ :');
+    check('manual-delete-fsc', ok, [cAfter3.join(','), t1, resAfter3, noteAfter3, noteEmpty].join(' | '));
+  });
+  await o.close();
+
+  // 7. Appending manual steps (+ Add step) onto a loaded job.json workflow chains onto the final job and supports middle/tail delete
+  o = await open(); h = H(o.p);
+  await attempt('manual-hybrid-append', async () => {
+    await h.loadFiles(allJobs().concat([syn('J13_map_sharp.mrc'), syn('J13_fsc.txt'), syn('model_fit.pdb')]));
+    await o.p.click('#stepToggle', {timeout: 2500});
+    await o.p.selectOption('#stepStage', 'Post-processing');
+    await o.p.fill('#stepTitle', 'Local sharpening');
+    await o.p.fill('#stepCount', '256002');
+    await o.p.fill('#stepParams', 'local mask');
+    await o.p.click('#stepAdd');
+
+    await o.p.selectOption('#stepStage', 'Post-processing');
+    await o.p.fill('#stepTitle', 'Local filter');
+    await o.p.fill('#stepCount', '');
+    await o.p.fill('#stepParams', 'B-factor');
+    await o.p.click('#stepAdd');
+
+    const wantFull = EXP.path.concat(['J17', 'J18', 'fit']);
+    const cardsAdd = await h.cards();
+    const flow9 = await h.flowText('J9'), flow17 = await h.flowText('J17'), flow18 = await h.flowText('J18');
+    const card13 = await h.cardText('J13'), card17 = await h.cardText('J17'), card18 = await h.cardText('J18');
+    const footAdd = await o.p.$eval('#paper svg text.footnote', t => t.textContent);
+    const svgStr = (await h.download('#saveSvg')).buf.toString();
+    const svgCards = [...svgStr.matchAll(/<g class="card" data-job="([^"]+)"/g)].map(m => m[1]);
+
+    const beforeSvg = await h.svg(), projDl = await h.download('#projSave');
+    const projObj = JSON.parse(projDl.buf.toString());
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'hybrid.json', mimeType: 'application/json', buffer: projDl.buf});
+    await o.p.waitForTimeout(300);
+    const afterSvg = await h.svg();
+
+    await o.p.click('#jobList li[data-job="J17"]');
+    await o.p.click('#stepDel');
+    const cardsMid = await h.cards(), warnsMid = await h.warnings();
+
+    await o.p.click('#jobList li[data-job="J18"]');
+    await o.p.click('#stepDel');
+    const cardsDel = await h.cards(), finDel = await o.p.$eval('#finalSel', s => s.value), warnsDel = await h.warnings();
+
+    const ok = JSON.stringify(cardsAdd) === JSON.stringify(wantFull) &&
+      svgStr.startsWith('<?xml') && JSON.stringify(svgCards) === JSON.stringify(wantFull) &&
+      flow9 === '912,455 particles (52.3%)' &&
+      flow17 === '256,002 particles (50.0%)' && flow18 === null &&
+      card13.includes('Resolution ' + EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å') &&
+      card17.includes('Local sharpening') && card17.includes('local mask') &&
+      card18.includes('Local filter') && card18.includes('B-factor') &&
+      footAdd.startsWith(EXP.side.length + ' other jobs not on the path to J18') &&
+      projObj.schemaVersion === 1 && afterSvg === beforeSvg &&
+      JSON.stringify(cardsMid) === JSON.stringify(EXP.path.concat(['J18', 'fit'])) && warnsMid.length === 0 &&
+      JSON.stringify(cardsDel) === JSON.stringify(EXP.path.concat(['fit'])) &&
+      finDel === EXP.final && warnsDel.length === 0 && o.errs.length === 0;
+    check('manual-hybrid-append', ok, [cardsAdd.join(','), flow17, flow18, footAdd, cardsMid.join(','), cardsDel.join(','), finDel, warnsMid.join(';'), warnsDel.join(';')].join(' | '));
+  });
+  await o.close();
+
+  // 8. Form selection/input hygiene on Add step & Clear, and .cs record cleanup on Delete
+  o = await open(); h = H(o.p);
+  await attempt('manual-form-and-cs-hygiene', async () => {
+    await h.loadFiles([syn('J4_000_exposures_accepted.cs')]);
+    await o.p.click('#jobList li[data-job="J4"]', {timeout: 2500});
+    await o.p.click('#stepDel', {timeout: 2500});
+
+    if (!(await o.p.$eval('#stepBox', d => d.open))) await o.p.click('#stepToggle', {timeout: 2500});
+    await o.p.selectOption('#stepStage', 'Import');
+    await o.p.fill('#stepTitle', 'Import movies');
+    await o.p.fill('#stepCount', '4812');
+    await o.p.click('#stepAdd');
+
+    await o.p.selectOption('#stepStage', 'Exposure curation');
+    await o.p.fill('#stepTitle', 'Curate exposures');
+    await o.p.fill('#stepCount', '4390');
+    await o.p.fill('#stepParams', 'ice < 1.05');
+    await o.p.click('#stepAdd');
+
+    await o.p.click('#jobList li[data-job="J2"]');
+    const armedBeforeAdd = await o.p.evaluate(() => ({
+      cur: document.querySelector('#jobList li.cur')?.dataset.job || '',
+      saveHidden: document.getElementById('stepSave').hidden,
+      saveText: document.getElementById('stepSave').textContent,
+      delHidden: document.getElementById('stepDel').hidden,
+    }));
+
+    await o.p.selectOption('#stepStage', 'CTF estimation');
+    await o.p.fill('#stepTitle', 'Patch CTF');
+    await o.p.fill('#stepCount', '4390');
+    await o.p.fill('#stepParams', '');
+    await o.p.click('#stepAdd');
+
+    const afterAdd = await o.p.evaluate(() => ({
+      cur: document.querySelector('#jobList li.cur')?.dataset.job || '',
+      saveHidden: document.getElementById('stepSave').hidden,
+      delHidden: document.getElementById('stepDel').hidden,
+      title: document.getElementById('stepTitle').value,
+      count: document.getElementById('stepCount').value,
+      params: document.getElementById('stepParams').value,
+    }));
+
+    await o.p.selectOption('#stepStage', 'Exposure curation');
+    await o.p.fill('#stepTitle', 'Second curation');
+    await o.p.fill('#stepCount', '4390');
+    await o.p.fill('#stepParams', 'astig < 500');
+    await o.p.click('#stepAdd');
+
+    await o.p.click('#jobList li[data-job="J4"]');
+    const warnsJ4 = await h.warnings();
+    const detailJ4 = await h.text('#jobDetail');
+    const proj = JSON.parse((await h.download('#projSave')).buf.toString());
+
+    await o.p.click('#clearBtn');
+    const afterClear = await o.p.evaluate(() => ({
+      cur: document.querySelector('#jobList li.cur')?.dataset.job || '',
+      saveHidden: document.getElementById('stepSave').hidden,
+      delHidden: document.getElementById('stepDel').hidden,
+      title: document.getElementById('stepTitle').value,
+      count: document.getElementById('stepCount').value,
+      params: document.getElementById('stepParams').value,
+    }));
+
+    const ok = armedBeforeAdd.cur === 'J2' && !armedBeforeAdd.saveHidden && armedBeforeAdd.saveText === 'Update J2' && !armedBeforeAdd.delHidden &&
+      afterAdd.cur === '' && afterAdd.saveHidden && afterAdd.delHidden &&
+      afterAdd.title === '' && afterAdd.count === '' && afterAdd.params === '' &&
+      warnsJ4.length === 0 && !detailJ4.includes('J4_000_exposures_accepted.cs') && proj.cs.length === 0 &&
+      afterClear.cur === '' && afterClear.saveHidden && afterClear.delHidden &&
+      afterClear.title === '' && afterClear.count === '' && afterClear.params === '' && o.errs.length === 0;
+    check('manual-form-and-cs-hygiene', ok, JSON.stringify({armedBeforeAdd, afterAdd, warnsJ4, detailJ4, csLen: proj.cs.length, afterClear}));
+  });
+  await o.close();
 });
