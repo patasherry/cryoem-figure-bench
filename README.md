@@ -1,5 +1,7 @@
 # Cryo-EM Processing Bench
 
+**Live demo:** [patasherry.github.io/cryoem-figure-bench](https://patasherry.github.io/cryoem-figure-bench/) · [Open synthetic `#example`](https://patasherry.github.io/cryoem-figure-bench/#example) *(direct single-file URL: [`cryoem-processing-bench.html#example`](https://patasherry.github.io/cryoem-figure-bench/cryoem-processing-bench.html#example))*
+
 Cryo-EM Processing Bench is a single-file browser application that turns a cryoSPARC project into a publication-quality figure of the processing workflow: from the imported micrographs, through motion correction, CTF estimation, curation, picking, extraction, 2D classification, ab-initio and heterogeneous refinement, to the final refinements, sharpening and the map with its fitted model. Every step shows the number of micrographs or particles that went into it, the percentage kept, its key parameters and, where you load them, images and the FSC curve.
 
 Nothing is uploaded. Every file is read in your browser.
