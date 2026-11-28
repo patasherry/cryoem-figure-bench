@@ -33,10 +33,11 @@ node compare.js                    # every suite, this branch vs origin/main (BA
 | `30_cs_mrc.js` | `.cs` row counts, the mismatch warning, counts on the figure unchanged by `.cs` files, MRC header values, a non-NumPy file refused. |
 | `40_export.js` | SVG (14 cards, width at 89 mm), PNG pixel width at 300 dpi, project JSON round trip gives the identical figure. |
 | `50_images.js` | Images placed by `Jxx_` prefix, ChimeraX render on the model-fit card, aspect ratio kept, reassigning, fit statistics. |
+| `55_local_files.js` | Standalone `.mrc`, FSC and image uploads without `job.json`, and `.pdb` / `.cif` atomic model statistics on the model-fit card. |
 
 ## Test data
 
-Everything in `data/synth/` is made by `data/gen_synth.py` with fixed numbers (no randomness): a 16-job cryoSPARC-shaped project (two side branches), `.cs` files, a 64³ map, FSC `[txt]` and XML, and two small PNGs. `data/synth/expected.json` holds the answers, computed by the generator with its own implementation, never by the app. To add a case, extend the generator and run `python3 data/gen_synth.py`.
+Everything in `data/synth/` is made by `data/gen_synth.py` with fixed numbers (no randomness): a 16-job cryoSPARC-shaped project (two side branches), `.cs` files, a 64³ map, FSC `[txt]` and XML, synthetic `.pdb` and `.cif` atomic models, and two small PNGs. `data/synth/expected.json` holds the answers, computed by the generator with its own implementation, never by the app. To add a case, extend the generator and run `python3 data/gen_synth.py`.
 
 **Never commit real cryoSPARC files, maps, micrographs or images.**
 

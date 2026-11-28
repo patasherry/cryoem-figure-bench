@@ -38,5 +38,20 @@
   "cs_rows": {
     "J4_exposures_accepted.cs": 4390,
     "J4_000_exposures_accepted.cs": 4000
+  },
+  "pdb": {
+    "id": "9SYN",
+    "chains": [
+      "A",
+      "B"
+    ],
+    "residues": 24,
+    "atoms": 139,
+    "ligands": [
+      "ATP",
+      "MG"
+    ],
+    "mean_b": 37.9,
+    "cc": 0.84
   }
 }

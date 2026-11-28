@@ -173,6 +173,65 @@ def fitimg(x, y):
 png(os.path.join(OUT, 'J7_2D_classes.png'), 200, 120, classes)
 png(os.path.join(OUT, 'chimerax_final_fit.png'), 160, 120, fitimg)
 
+# ---- Atomic model in both PDB and mmCIF: 2 chains (A, B), 12 residues each, ATP + MG ligands, waters, altLoc B, riding H, Model 2
+PDB_ID, FIT_CC = '9SYN', 0.84
+RES_NAMES = ['ALA', 'GLY', 'SER', 'VAL']
+RES_ATOMS = {'ALA': [('N', 'N'), ('CA', 'C'), ('C', 'C'), ('O', 'O'), ('CB', 'C')],
+             'GLY': [('N', 'N'), ('CA', 'C'), ('C', 'C'), ('O', 'O')],
+             'SER': [('N', 'N'), ('CA', 'C'), ('C', 'C'), ('O', 'O'), ('CB', 'C'), ('OG', 'O')],
+             'VAL': [('N', 'N'), ('CA', 'C'), ('C', 'C'), ('O', 'O'), ('CB', 'C'), ('CG1', 'C'), ('CG2', 'C')]}
+pdb_lines = ['HEADER    SYNTHETIC CRYO-EM MODEL                 01-OCT-26   %s' % PDB_ID,
+             'REMARK   3   CC_MASK                        : %.4f' % FIT_CC, 'MODEL        1']
+cif_lines = ['data_%s' % PDB_ID, '_entry.id %s' % PDB_ID,
+             '_em_3d_fitting_list.correlation_coeff_mask_to_data %.4f' % FIT_CC, 'loop_',
+             '_atom_site.group_PDB', '_atom_site.id', '_atom_site.type_symbol', '_atom_site.label_atom_id',
+             '_atom_site.label_alt_id', '_atom_site.auth_comp_id', '_atom_site.auth_asym_id',
+             '_atom_site.auth_seq_id', '_atom_site.pdbx_PDB_ins_code', '_atom_site.Cartn_x',
+             '_atom_site.Cartn_y', '_atom_site.Cartn_z', '_atom_site.occupancy',
+             '_atom_site.B_iso_or_equiv', '_atom_site.pdbx_PDB_model_num']
+serial = 0
+heavy_b = []
+def add_atom(rec, aname, el, alt, rname, ch, rseq, x, y, z, occ, b, mod=1, count_heavy=True):
+    global serial
+    serial += 1
+    an_pad = (' %-3s' % aname) if len(el) == 1 and len(aname) < 4 else ('%-4s' % aname)
+    if mod == 1:
+        pdb_lines.append('%-6s%5d %s%1s%3s %1s%4d    %8.3f%8.3f%8.3f%6.2f%6.2f          %2s' %
+                         (rec, serial, an_pad, alt or ' ', rname, ch, rseq, x, y, z, occ, b, el.rjust(2)))
+    cif_lines.append('%s %d %s %s %s %s %s %d ? %.3f %.3f %.3f %.2f %.2f %d' %
+                     (rec, serial, el, aname, alt or '.', rname, ch, rseq, x, y, z, occ, b, mod))
+    if count_heavy: heavy_b.append(round(b, 2))
+
+for ci, ch in enumerate(['A', 'B']):
+    for rseq in range(1, 13):
+        rn = RES_NAMES[(rseq - 1) % len(RES_NAMES)]
+        for ai, (aname, el) in enumerate(RES_ATOMS[rn]):
+            b = 28.0 + ((ci * 12 + rseq + ai) % 15) * 1.4
+            alt = 'A' if (ch == 'A' and rseq == 3 and aname == 'OG') else ''
+            add_atom('ATOM', aname, el, alt, rn, ch, rseq, ci * 15.0 + rseq * 1.5, ai * 1.2, 0.0, 0.6 if alt else 1.0, b)
+            if alt == 'A':  # second conformer: must not double-count atoms or B-factors
+                add_atom('ATOM', aname, el, 'B', rn, ch, rseq, ci * 15.0 + rseq * 1.5 + 0.4, ai * 1.2, 0.3, 0.4, 55.0, count_heavy=False)
+        # riding hydrogen: must not count in non-H atoms
+        add_atom('ATOM', 'H', 'H', '', rn, ch, rseq, ci * 15.0 + rseq * 1.5 - 0.5, 0.0, 0.5, 1.0, 30.0, count_heavy=False)
+
+# Ligands (ATP + MG) and solvent waters (HOH, ignored)
+for ai, (aname, el) in enumerate([('PG', 'P'), ('O1G', 'O'), ('PA', 'P'), ('PB', 'P'), ('N9', 'N'), ('C8', 'C')]):
+    add_atom('HETATM', aname, el, '', 'ATP', 'A', 101, 5.0 + ai, 8.0, 3.0, 1.0, 36.0 + ai)
+add_atom('HETATM', 'MG', 'MG', '', 'MG', 'A', 102, 4.0, 9.0, 3.5, 1.0, 32.0)
+add_atom('HETATM', 'O', 'O', '', 'HOH', 'A', 201, 10.0, 10.0, 5.0, 1.0, 48.0, count_heavy=False)
+add_atom('HETATM', 'O', 'O', '', 'HOH', 'B', 202, 12.0, 10.0, 5.0, 1.0, 49.0, count_heavy=False)
+pdb_lines.append('ENDMDL')
+# Second NMR/ensemble model: must be ignored
+pdb_lines.append('MODEL        2')
+pdb_lines.append('ATOM    999  CA  ALA A   1       0.000   0.000   0.000  1.00 99.00           C')
+pdb_lines.append('ENDMDL')
+pdb_lines.append('END')
+add_atom('ATOM', 'CA', 'C', '', 'ALA', 'A', 1, 0.0, 0.0, 0.0, 1.0, 99.0, mod=2, count_heavy=False)
+cif_lines.append('#')
+
+with open(os.path.join(OUT, 'model_fit.pdb'), 'w') as f: f.write('\n'.join(pdb_lines) + '\n')
+with open(os.path.join(OUT, 'model_fit.cif'), 'w') as f: f.write('\n'.join(cif_lines) + '\n')
+
 expected = {
     'final': 'J14',
     'path': ['J1', 'J2', 'J3', 'J4', 'J5', 'J6', 'J7', 'J8', 'J9', 'J10', 'J11', 'J12', 'J13', 'J14'],
@@ -180,6 +239,9 @@ expected = {
     'edge_counts': {'J4>J5': 4390, 'J6>J7': 1744210, 'J8>J9': 912455, 'J10>J11': 512004},
     'fsc_box': BOX, 'fsc_apix': APIX, 'fsc_res_A': expected_fsc, 'fsc_default': 'fsc_noisesub',
     'cs_rows': {'J4_exposures_accepted.cs': 4390, 'J4_000_exposures_accepted.cs': 4000},
+    'pdb': {'id': PDB_ID, 'chains': ['A', 'B'], 'residues': 24, 'atoms': len(heavy_b),
+            'ligands': ['ATP', 'MG'], 'mean_b': round(sum(heavy_b) / len(heavy_b), 1), 'cc': FIT_CC},
 }
 with open(os.path.join(OUT, 'expected.json'), 'w') as f: json.dump(expected, f, indent=2)
 print(json.dumps(expected, indent=2))
+

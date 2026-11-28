@@ -8,9 +8,9 @@ Nothing is uploaded. Every file is read in your browser.
 
 Double-click `cryoem-processing-bench.html` to open it in a web browser (Chrome or Edge recommended). Click **Load example data** to see a synthetic project, or add `#example` to the address.
 
-**1. Load your project**
+**1. Load your files (no cryoSPARC server required)**
 
-Click **Add a project folder** and choose your cryoSPARC project directory (or a few `Jxx` job folders, or an **Export job** folder), or drag folders onto the page. The app reads every `job.json` it finds. Only the small files are read in full: maps and `.cs` files are read only up to their headers, so large folders load quickly.
+Click **Add files** (or drag files onto the page) to upload local `.mrc`/`.map` volumes, `.pdb`/`.cif` atomic models, FSC `.txt`/`.xml` curves, `.cs` files and PNG/JPEG renders directly from your computer — even without `job.json` files from the server. When you do have a cryoSPARC project directory (or `Jxx` / **Export job** folders), click **Add a project folder** and the app reads every `job.json` it finds. Maps and `.cs` files are read only up to their headers, so large folders load quickly.
 
 **2. Choose the final job**
 
@@ -20,7 +20,7 @@ The **Final job** menu starts at the newest completed refinement or post-process
 
 - **FSC**: download the curve from the final iteration of a refinement (the `[txt]` link above the FSC plot) or the EMDB-friendly `.xml`, and drop it on the page. A `[txt]` curve is in wave numbers, so the app needs the box size and pixel size: drop the map `.mrc` from the same job, or type them under **FSC**. The resolution at FSC = 0.143 appears on the job's card and under **FSC**. If the app cannot work it out, it says why and reports nothing.
 - **Images**: drop PNG or JPEG files. A file whose name starts with a job id (`J7_2D_classes.png`) goes on that job's card. A file with `chimera`, `fit` or `model` in its name goes on the **Model fit** card. Change where any image goes under **Images**.
-- **Model fit**: type the model name or PDB code and the map-model correlation.
+- **Atomic model (`.pdb` / `.cif`) & fit**: drop a refined `.pdb` or `.cif` (`.mmcif`) file to populate the **Model fit** card with its model/PDB ID, polymer chains, residue and non-H atom counts, non-water ligands, mean isotropic B-factor (Å²) and header `CC_mask` (if recorded), or type the model name and map-model correlation under **Model fit**.
 - **`.cs` files**: optional. Their row counts are checked against the counts in the job documents, and any disagreement is listed under the drop area.
 
 **4. Export**
@@ -32,16 +32,18 @@ The **Final job** menu starts at the newest completed refinement or post-process
 - **Counts on the arrows**: the `num_items` that cryoSPARC recorded for the exact output group the next job consumed (for example `particles_class_0` of a heterogeneous refinement), read from the job documents. When a job takes particles from several groups, they are added. **Percent kept** is that count divided by the count on the previous arrow of the same kind (particles or micrographs).
 - **Resolution**: the first shell where the chosen FSC curve falls below 0.143, interpolated linearly. For a `[txt]` curve, resolution = box size × pixel size / wave number. The default curve is the corrected one (`fsc_noisesub` or a column named "corrected"), then tight, loose and no mask.
 - **Box and pixel size**: typed values first, otherwise the MRC header of a map from the same job (cell length / grid size).
+- **Atomic model statistics**: from the first model in a loaded `.pdb` or `.cif` file (primary conformer only, excluding solvent waters and hydrogens for non-H atom and B-factor counts).
 
 ## Supported files
 
 | File | What is read |
 |---|---|
-| `job.json` (cryoSPARC job document) | Job id, type, title, status, parents, input connections, output groups and their counts, user-set parameters |
-| `.cs` | Row count from the NumPy header |
-| `.mrc`, `.map` | Header: grid size, mode, pixel size |
+| `job.json` (cryoSPARC job document, optional) | Job id, type, title, status, parents, input connections, output groups and their counts, user-set parameters |
+| `.mrc`, `.mrcs`, `.map` | Header: grid size, mode, pixel size (creates a standalone card when loaded without `job.json`) |
+| `.pdb`, `.ent`, `.cif`, `.mmcif` | Model/entry id, polymer chains, residue and non-H atom counts, ligands, mean B-factor (Å²), header `CC_mask` |
 | FSC `.txt` (GUI download) | Wave number and every FSC column |
 | FSC `.xml` (EMDB format) | Spatial frequency (1/Å) and FSC |
+| `.cs` | Row count from the NumPy header |
 | `.png`, `.jpg`, `.gif`, `.webp` | Shown on a job card or the model-fit card |
 | `.json` project | A project saved by this app |
 
