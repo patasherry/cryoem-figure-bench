@@ -1,6 +1,63 @@
 // FSC: resolution at 0.143 from the [txt] layout (needs box and pixel size) and from EMDB XML (does not), against known answers.
 const {suite, near} = require('../lib/harness');
 const res = async p => { const t = await p.$eval('#fscRes', e => e.textContent); return parseFloat(t); };
+function parseFscSvg(svg) {
+  const unesc = s => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  const attr = (tag, k) => { const m = new RegExp('\\b' + k + '="([^"]*)"').exec(tag); return m ? m[1] : null; };
+  const num = (tag, k) => { const v = attr(tag, k); return v == null ? NaN : parseFloat(v); };
+  const scanGroup = (re, src) => {
+    const gm = re.exec(src); if (!gm) return null;
+    let depth = 1, end = src.length; const gre = /<\/?g\b[^>]*>/g; gre.lastIndex = gm.index + gm[0].length;
+    let gt; while ((gt = gre.exec(src))) { if (gt[0][1] === '/') { if (--depth === 0) { end = gt.index + gt[0].length; break; } } else if (!/\/>$/.test(gt[0])) depth++; }
+    return src.slice(gm.index, end);
+  };
+  const cardG = scanGroup(/<g\b[^>]*\bclass="card"[^>]*\bdata-job="J13"[^>]*>/, svg);
+  const cardRect = cardG ? [...cardG.matchAll(/<rect\b[^>]*>/g)].map(m => ({x: num(m[0], 'x'), y: num(m[0], 'y'), w: num(m[0], 'width'), h: num(m[0], 'height')})).find(r => r.w > 20) : null;
+  const g = scanGroup(/<g\b[^>]*\bclass="[^"]*\bfsc\b[^"]*"[^>]*>/, svg);
+  if (!g) return null;
+  const rects = [...g.matchAll(/<rect\b[^>]*>/g)].map(m => ({x: num(m[0], 'x'), y: num(m[0], 'y'), w: num(m[0], 'width'), h: num(m[0], 'height')})).filter(r => r.w > 0 && r.h > 0).sort((a, b) => b.w * b.h - a.w * a.h);
+  if (!rects.length) return null;
+  const box = rects[0], xL = box.x, yT = box.y, xR = box.x + box.w, yB = box.y + box.h;
+  const texts = [...g.matchAll(/<text\b([^>]*)>([\s\S]*?)<\/text>/g)].map(m => ({
+    x: num(m[1], 'x'), y: num(m[1], 'y'), fs: num(m[1], 'font-size') || 7,
+    cls: attr(m[1], 'class') || '', anc: attr(m[1], 'text-anchor') || 'start', tr: attr(m[1], 'transform') || '',
+    text: unesc(m[2].replace(/<[^>]+>/g, '')).trim()
+  }));
+  const botCand = texts.filter(t => t.y > yB + 0.5 && t.x >= xL - 2 && t.x <= xR + 2 && /^\d+(?:\.\d+)?$/.test(t.text));
+  const botY = botCand.length ? Math.min(...botCand.map(t => t.y)) : NaN;
+  const botTicks = botCand.filter(t => Math.abs(t.y - botY) < 1.5).map(t => ({...t, val: parseFloat(t.text)})).sort((a, b) => a.x - b.x);
+  const topTicks = texts.filter(t => t.y <= yT + 0.5 && t.x >= xL - 2 && t.x <= xR + 2 && /^(\d+(?:\.\d+)?)\s*Å?$/.test(t.text))
+    .map(t => ({...t, d: parseFloat(t.text)})).sort((a, b) => a.x - b.x);
+  const topTitle = texts.find(t => t.y < yT && /Resolution/i.test(t.text)) || null;
+  const curves = [...g.matchAll(/<path\b[^>]*>/g)].map(m => m[0]).filter(p => ((attr(p, 'd') || '').match(/L/g) || []).length >= 2)
+    .map(p => ({stroke: attr(p, 'stroke') || '', dash: attr(p, 'stroke-dasharray') || '', w: num(p, 'stroke-width')}));
+  const fscLabel = texts.find(t => /\bfscLabel\b/.test(t.cls)) || null;
+  const legend = texts.some(t => /\bfscLeg\b/.test(t.cls))
+    ? texts.filter(t => /\bfscLeg\b/.test(t.cls))
+    : texts.filter(t => !/\bfscLabel\b/.test(t.cls) && !t.tr.includes('rotate') && t.x > xL - 0.5 && t.y > yT + 0.5 && t.y <= yB + 0.5);
+  const inCard = !cardRect || texts.filter(t => !t.tr.includes('rotate')).every(t => {
+    const tw = t.text.length * t.fs * 0.48, lx = t.anc === 'end' ? t.x - tw : t.anc === 'middle' ? t.x - tw / 2 : t.x, rx = lx + tw;
+    return lx >= cardRect.x - 0.5 && rx <= cardRect.x + cardRect.w + 0.5 && t.y - t.fs * 0.8 >= cardRect.y - 0.5 && t.y + t.fs * 0.2 <= cardRect.y + cardRect.h + 0.5;
+  });
+  return {box, cardRect, botTicks, topTicks, topTitle, curves, legend, fscLabel, inCard};
+}
+function checkTopAxis(info) {
+  if (!info || info.topTicks.length < 3 || info.botTicks.length < 2) return 'too few ticks: top=' + (info && info.topTicks.length);
+  const b0 = info.botTicks[0], bRef = info.botTicks[info.botTicks.length - 1];
+  if (!(b0.val === 0 && bRef.val > 0 && bRef.x > b0.x)) return 'bad bottom ticks';
+  const X = f => b0.x + (f / bRef.val) * (bRef.x - b0.x);
+  for (let i = 0; i < info.topTicks.length; i++) {
+    const t = info.topTicks[i], err = Math.abs(t.x - X(1 / t.d));
+    if (!(t.d > 0) || t.x < info.box.x - 0.5 || t.x > info.box.x + info.box.w + 0.5) return 'out of plot bounds: ' + t.text;
+    if (err >= 0.5) return 'tick ' + t.text + ' Å off by ' + err.toFixed(3) + ' pt';
+    if (i > 0) {
+      const prev = info.topTicks[i - 1], minGap = (t.text.length + prev.text.length) * t.fs * 0.28 + 2;
+      if (!(t.x > prev.x && t.d < prev.d && t.x - prev.x >= minGap)) return 'tick collision: ' + prev.text + ' vs ' + t.text;
+    }
+  }
+  if (!info.inCard) return 'text clipped outside card';
+  return '';
+}
 suite('20_fsc', async ({check, attempt, open, H, allJobs, syn, EXP}) => {
   let o = await open(), h = H(o.p);
   await h.loadFiles(allJobs().concat([syn('J13_fsc.txt'), syn('J13_map_sharp.mrc')]));
@@ -12,14 +69,66 @@ suite('20_fsc', async ({check, attempt, open, H, allJobs, syn, EXP}) => {
   await attempt('panel', async () => { const t = await o.p.$eval('#paper svg g.fsc text.fscLabel', e => e.textContent); check('panel', t === EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å', t); });
   // typed values win over the map header: doubling the pixel size doubles the resolution value
   await attempt('typed-apix', async () => { await o.p.fill('#fscApix', String(EXP.fsc_apix * 2)); await o.p.press('#fscApix', 'Tab'); const r = await res(o.p); check('typed-apix', near(r, 2 * EXP.fsc_res_A[EXP.fsc_default], 0.012), r); });
+  await o.p.fill('#fscApix', ''); await o.p.press('#fscApix', 'Tab');
+  await attempt('top-axis-svg', async () => {
+    const s183 = parseFscSvg((await h.download('#saveSvg')).buf.toString()), e183 = checkTopAxis(s183);
+    await o.p.selectOption('#o-widthMM', '89');
+    const s89 = parseFscSvg((await h.download('#saveSvg')).buf.toString()), e89 = checkTopAxis(s89);
+    await o.p.selectOption('#o-widthMM', '183');
+    await o.p.fill('#fscApix', '0.5'); await o.p.press('#fscApix', 'Tab');
+    const eHi = checkTopAxis(parseFscSvg((await h.download('#saveSvg')).buf.toString()));
+    await o.p.fill('#fscApix', '3.5'); await o.p.press('#fscApix', 'Tab');
+    const eLo = checkTopAxis(parseFscSvg((await h.download('#saveSvg')).buf.toString()));
+    await o.p.fill('#fscApix', ''); await o.p.press('#fscApix', 'Tab');
+    const bad = e183 || e89 || eHi || eLo;
+    check('top-axis-svg', !bad && !!s183.topTitle, bad || 'no topTitle');
+  });
+  await attempt('legend-4', async () => {
+    const info = parseFscSvg((await h.download('#saveSvg')).buf.toString());
+    const keys = Object.keys(EXP.fsc_res_A), styles = new Set((info ? info.curves : []).map(c => c.stroke + '|' + c.dash));
+    const allNamed = info && info.legend.length === 4 && keys.every(k => info.legend.some(l => l.text.includes(k.replace(/^fsc_/, ''))));
+    const noOverlap = info && info.fscLabel && info.legend.every(l => Math.abs(l.y - info.fscLabel.y) > info.fscLabel.fs);
+    check('legend-4', !!info && info.curves.length === 4 && styles.size === 4 && allNamed && info.fscLabel.text === '2.64 Å' && noOverlap && info.inCard,
+      info ? 'curves=' + info.curves.length + ' styles=' + styles.size + ' leg=' + info.legend.length : 'no fsc');
+  });
+  await attempt('main-only', async () => {
+    if (!(await o.p.$('#o-fscMainOnly'))) return check('main-only', false, 'missing #o-fscMainOnly');
+    const initOff = !(await o.p.$eval('#o-fscMainOnly', e => e.checked));
+    await o.p.check('#o-fscMainOnly');
+    const s1 = parseFscSvg((await h.download('#saveSvg')).buf.toString());
+    const savedOpt = await o.p.evaluate(() => JSON.parse(localStorage.getItem('cfb-opt') || '{}').fscMainOnly);
+    await o.p.selectOption('#fscCurve', 'fsc_tightmask');
+    const s2 = parseFscSvg((await h.download('#saveSvg')).buf.toString());
+    await o.p.selectOption('#fscCurve', EXP.fsc_default);
+    const beforeSvg = await h.svg(), pj = await h.download('#projSave');
+    await o.p.click('#clearBtn'); await o.p.uncheck('#o-fscMainOnly');
+    await o.p.setInputFiles('#projOpen', {name: 'p.json', mimeType: 'application/json', buffer: pj.buf}); await o.p.waitForTimeout(250);
+    const rtChecked = await o.p.$eval('#o-fscMainOnly', e => e.checked), afterSvg = await h.svg();
+    await o.p.uncheck('#o-fscMainOnly');
+    const s4 = parseFscSvg((await h.download('#saveSvg')).buf.toString());
+    const ok = initOff && savedOpt === true && s1.curves.length === 1 && s1.legend.length === 1 && s1.legend[0].text.includes('noisesub') && s1.fscLabel.text === '2.64 Å'
+      && s2.curves.length === 1 && s2.legend.length === 1 && s2.legend[0].text.includes('tightmask') && s2.fscLabel.text === '2.70 Å'
+      && rtChecked && afterSvg === beforeSvg && s4.curves.length === 4 && s4.legend.length === 4;
+    check('main-only', ok, 's1=' + s1.curves.length + '/' + s1.legend.length + ' s2=' + s2.curves.length + '/' + s2.legend.length + ' rt=' + rtChecked);
+  });
   await o.close();
   // without box and pixel size the resolution is withheld, not guessed
   o = await open(); h = H(o.p); await h.loadFiles(allJobs().concat([syn('J13_fsc.txt')]));
   await attempt('withheld', async () => { const t = await o.p.$eval('#fscRes', e => e.textContent); check('withheld', t === 'not reported', t); });
   await attempt('withheld-card', async () => { const t = await h.cardText('J13'); check('withheld-card', t.includes('Resolution not reported'), t); });
+  await attempt('top-axis-withheld', async () => {
+    const info = parseFscSvg((await h.download('#saveSvg')).buf.toString());
+    check('top-axis-withheld', !!info && info.topTicks.length === 0 && !info.topTitle && info.legend.length === 4 && info.inCard,
+      info ? 'topTicks=' + info.topTicks.length + ' leg=' + info.legend.length : 'no fsc');
+  });
   await o.close();
   // the XML is in 1/A and needs nothing else; it agrees with the txt
   o = await open(); h = H(o.p); await h.loadFiles(allJobs().concat([syn('J13_fsc_corrected.xml')]));
   await attempt('xml', async () => { const r = await res(o.p); check('xml', near(r, EXP.fsc_res_A.fsc_noisesub, 0.006), r); });
+  await attempt('xml-axis-legend', async () => {
+    const info = parseFscSvg((await h.download('#saveSvg')).buf.toString()), err = checkTopAxis(info);
+    check('xml-axis-legend', !err && info.curves.length === 1 && info.legend.length === 1 && info.legend[0].text.includes('corrected') && info.fscLabel && info.fscLabel.text === '2.64 Å',
+      err || ('curves=' + info.curves.length + ' leg=' + info.legend.length));
+  });
   await o.close();
 });
