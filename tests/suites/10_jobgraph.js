@@ -129,7 +129,7 @@ suite('10_jobgraph', async ({check, attempt, open, H, allJobs, jobFile, EXP}) =>
   await h2.loadFiles([
     jbuf({uid: 'J1', type: 'curate_exposures_v2', title: 'Curate Corrupt', status: 'completed', parents: [], input_slot_groups: [],
       output_result_groups: [
-        null,
+        {name: 'exposures_undef', type: 'exposure', passthrough: false},
         {name: 'exposures_accepted', type: 'exposure', num_items: 500, passthrough: false},
         {name: 'exposures_rejected', type: 'exposure', num_items: 50, passthrough: false},
         {name: 'particles_bogus', type: 'particle', num_items: -10, passthrough: false},
@@ -144,8 +144,11 @@ suite('10_jobgraph', async ({check, attempt, open, H, allJobs, jobFile, EXP}) =>
   ]);
   await attempt('corrupt-num-items', async () => {
     const t1 = await h2.cardText('J1');
-    const ok = t1.includes('accepted 500 · rejected 50') && !/bogus|ws|bool|pass|-10|999|\b1\b|\b0\b/i.test(t1) && o.errs.length === 0;
-    check('corrupt-num-items', ok, t1 + ' // errs=' + o.errs.join(';'));
+    await o.p.click('#jobList li[data-job="J1"]');
+    const det = await h2.text('#jobDetail');
+    const ok = t1.includes('accepted 500 · rejected 50') && !/undef|bogus|ws|bool|pass|-10|999|\b1\b|\b0\b/i.test(t1) &&
+      det.trim().length > 0 && det.includes('J1 curate_exposures_v2') && o.errs.length === 0;
+    check('corrupt-num-items', ok, t1 + ' // det=' + det + ' // errs=' + o.errs.join(';'));
   });
   await o.close();
 });
