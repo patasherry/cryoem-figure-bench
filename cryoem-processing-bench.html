@@ -84,6 +84,7 @@ aside h2:first-child{margin-top:0}
   <div class="row"><label for="fscBox">Box (px)</label><input id="fscBox" type="number" min="1" step="1"><label for="fscApix">Pixel (Å)</label><input id="fscApix" type="number" min="0" step="0.001"></div>
   <div class="row">Resolution at FSC 0.143: <span id="fscRes">–</span></div>
   <div class="hint" id="fscNote"></div>
+  <div class="row"><input type="checkbox" id="o-fscMainOnly"><label for="o-fscMainOnly">Show default curve only</label></div>
   <h2>Images</h2>
   <ul id="imgList"></ul>
   <h2>Model fit</h2>
@@ -126,7 +127,7 @@ const PT_PER_MM = 72/25.4;
 const OI = ['#0072B2', '#E69F00', '#009E73', '#CC79A7', '#56B4E9', '#D55E00', '#F0E442', '#000000'];
 
 /* ---------- settings ---------- */
-const DEF = {widthMM: 183, fs: 7, font: 'Arial', showSide: false, showParams: true, dpi: 600};
+const DEF = {widthMM: 183, fs: 7, font: 'Arial', showSide: false, showParams: true, fscMainOnly: false, dpi: 600};
 const OPT_KEY = 'cfb-opt';
 let opt = Object.assign({}, DEF);
 try { const s = JSON.parse(localStorage.getItem(OPT_KEY) || 'null'); if (s && typeof s === 'object') opt = Object.assign({}, DEF, s); } catch (e) {}
@@ -448,27 +449,88 @@ const T = (x, y, s, fs, a) => '<text x="' + x.toFixed(2) + '" y="' + y.toFixed(2
 
 /* ---------- figure: FSC panel ---------- */
 function fscPanel(fs, x0, y0, w, h) {
-  const fsz = opt.fs, L = fsz * 3.2, B = fsz * 3, R = 4, Tp = fsz * 0.8, pw = w - L - R, ph = h - Tp - B;
+  const fsz = +Math.min(opt.fs, w / 14.5).toFixed(2), L = fsz * 3.2, R = Math.max(7, fsz * 1.35);
   const curve = fs.cols[S.fscUser.curve] ? S.fscUser.curve : defaultCurve(fs.cols);
   const freq = fs.x.map((_, i) => fscFreq(fs, i)), useF = freq.every(v => v != null);
+  const Tp = useF ? fsz * 2.45 : fsz * 0.8, pw = w - L - R;
+  const estW = (t, z, b) => Math.max(textW(t, z, b), String(t).length * z * (b ? 0.6 : 0.56));
+  const clampMid = (cx, t, z) => { const hw = estW(t, z, false) / 2; return Math.max(x0 + 2 + hw, Math.min(x0 + w - 2 - hw, cx)); };
+  const keys = (opt.fscMainOnly ? [curve] : Object.keys(fs.cols)).filter(k => fs.cols[k]);
+  const secCol = [OI[1], OI[2], OI[3], OI[4], '#555555'], secDash = ['3 1.5', '1.2 1.2', '4 1.2 1 1.2', '2 2', '1 2'];
+  let si = 0; const styles = {};
+  keys.forEach(k => { styles[k] = k === curve ? {col: OI[0], dash: '', sw: 1.1, main: true} : {col: secCol[si % secCol.length], dash: secDash[si % secDash.length], sw: 0.75, main: false, _i: si++}; });
+  const packLeg = z => {
+    const rz = +z.toFixed(2), sw = Math.max(6, rz * 1.35), cg = Math.max(5, rz * 0.95), maxW = w - 4, rows = [];
+    keys.forEach(k => {
+      const lbl = clip(k, rz, maxW - sw - 3, styles[k].main), iw = sw + 2.5 + estW(lbl, rz, styles[k].main), last = rows[rows.length - 1];
+      if (!last || last.w + cg + iw > maxW) rows.push({w: iw, items: [{k, lbl, iw}]});
+      else { last.w += cg + iw; last.items.push({k, lbl, iw}); }
+    });
+    return {z: rz, sw, cg, lrh: rz * 1.32, rows};
+  };
+  let leg = packLeg(fsz * 0.74);
+  const legB = g => fsz * 2.55 + (g.rows.length ? g.z * 1.2 + (g.rows.length - 1) * g.lrh + fsz * 0.2 : fsz * 0.2);
+  if (h - Tp - legB(leg) < fsz * 4.5 && leg.rows.length > 1) leg = packLeg(Math.max(3.5, (h - Tp - fsz * 7.25) / (leg.rows.length * 1.32)));
+  const B = legB(leg), ph = Math.max(fsz * 3, h - Tp - B);
   const xs = useF ? freq : fs.x, xmax = Math.max(...xs) || 1, ymin = Math.min(0, ...Object.values(fs.cols).flat().map(v => isFinite(v) ? v : 0)), ymax = 1;
   const X = v => x0 + L + v / xmax * pw, Y = v => y0 + Tp + (ymax - v) / (ymax - ymin) * ph;
   let s = '<g class="fsc">';
-  s += '<rect x="' + (x0 + L) + '" y="' + (y0 + Tp) + '" width="' + pw + '" height="' + ph + '" fill="none" stroke="#000" stroke-width="0.5"/>';
-  [0, 0.5, 1].forEach(v => { s += T(x0 + L - 2, Y(v) + fsz * 0.35, String(v), fsz * 0.85, ' text-anchor="end"'); });
-  [0, 0.5, 1].forEach(t => { const v = t * xmax; s += T(X(v), y0 + Tp + ph + fsz * 1.05, useF ? v.toFixed(2) : Math.round(v), fsz * 0.85, ' text-anchor="middle"'); });
-  s += T(x0 + L + pw / 2, y0 + h - fsz * 0.35, useF ? 'Spatial frequency (1/Å)' : 'Wave number (shell)', fsz * 0.9, ' text-anchor="middle"');
-  s += T(x0 + fsz * 0.9, y0 + Tp + ph / 2, 'FSC', fsz * 0.9, ' text-anchor="middle" transform="rotate(-90 ' + (x0 + fsz * 0.9) + ' ' + (y0 + Tp + ph / 2) + ')"');
-  const y143 = Y(0.143); s += '<line x1="' + (x0 + L) + '" x2="' + (x0 + L + pw) + '" y1="' + y143.toFixed(2) + '" y2="' + y143.toFixed(2) + '" stroke="#777" stroke-width="0.5" stroke-dasharray="2 2"/>';
-  Object.keys(fs.cols).forEach((k, i) => {
-    const f = fs.cols[k], main = k === curve;
+  s += '<rect x="' + (x0 + L).toFixed(2) + '" y="' + (y0 + Tp).toFixed(2) + '" width="' + pw.toFixed(2) + '" height="' + ph.toFixed(2) + '" fill="none" stroke="#000" stroke-width="0.5"/>';
+  const bfsz = +(fsz * 0.8).toFixed(2), tk = Math.min(2, fsz * 0.28);
+  [0, 0.5, 1].forEach(v => { s += T(x0 + L - Math.max(2.5, fsz * 0.42), Y(v) + fsz * 0.28, String(v), bfsz, ' text-anchor="end"'); });
+  let bPrev = -1e9; const bVals = [];
+  if (useF) {
+    const raw = xmax / 3, mag = Math.pow(10, Math.floor(Math.log10(raw))), stp = [1, 2, 2.5, 5, 10].map(m => m * mag).find(q => xmax / q <= 4) || mag * 10;
+    for (let k = 0; k * stp <= xmax + 1e-9; k++) bVals.push(+(k * stp).toFixed(6));
+  } else [...new Set([0, 0.5, 1].map(t => Math.round(t * xmax)))].forEach(v => bVals.push(v));
+  bVals.forEach(v => {
+    const bx = X(v), lbl = String(v), hw = estW(lbl, bfsz, false) / 2;
+    if (bx + hw > x0 + w - 1.5 || bx - hw < bPrev + Math.max(3.5, bfsz * 0.7)) return;
+    bPrev = bx + hw;
+    s += '<line class="fscBotTick" x1="' + bx.toFixed(2) + '" x2="' + bx.toFixed(2) + '" y1="' + (y0 + Tp + ph).toFixed(2) + '" y2="' + (y0 + Tp + ph + tk).toFixed(2) + '" stroke="#000" stroke-width="0.5"/>';
+    s += T(bx, y0 + Tp + ph + fsz * 1.18, lbl, bfsz, ' text-anchor="middle" class="fscBotTick"');
+  });
+  const bTitle = useF ? 'Spatial frequency (1/Å)' : 'Wave number (shell)', btFs = +(fsz * 0.85).toFixed(2);
+  s += T(clampMid(x0 + L + pw / 2, bTitle, btFs), y0 + Tp + ph + fsz * 2.3, bTitle, btFs, ' text-anchor="middle"');
+  if (useF) {
+    const ttFs = +(fsz * 0.82).toFixed(2), tfs = +(fsz * 0.78).toFixed(2); let tPrev = -1e9;
+    s += T(clampMid(x0 + L + pw / 2, 'Resolution (Å)', ttFs), y0 + fsz * 0.85, 'Resolution (Å)', ttFs, ' text-anchor="middle" class="fscTopTitle"');
+    [100, 50, 30, 20, 15, 12, 10, 8, 7, 6, 5, 4, 3.5, 3, 2.5, 2, 1.8, 1.5, 1.2, 1].forEach(d => {
+      const f = 1 / d; if (!(f > 0 && f <= xmax)) return;
+      const tx = X(f), lbl = String(d), hw = estW(lbl, tfs, false) / 2;
+      if (tx - hw < x0 + L - 0.5 || tx + hw > x0 + w - 2 || tx - hw < tPrev + Math.max(4.5, tfs * 0.9)) return;
+      tPrev = tx + hw;
+      s += '<line class="fscTopTick" x1="' + tx.toFixed(2) + '" x2="' + tx.toFixed(2) + '" y1="' + (y0 + Tp - tk).toFixed(2) + '" y2="' + (y0 + Tp).toFixed(2) + '" stroke="#000" stroke-width="0.5"/>';
+      s += T(tx, y0 + Tp - fsz * 0.45, lbl, tfs, ' text-anchor="middle" class="fscTopTick"');
+    });
+  }
+  const yx = x0 + fsz * 0.9, yy = y0 + Tp + ph / 2;
+  s += T(yx, yy, 'FSC', btFs, ' text-anchor="middle" transform="rotate(-90 ' + yx.toFixed(2) + ' ' + yy.toFixed(2) + ')"');
+  const y143 = Y(0.143); s += '<line x1="' + (x0 + L).toFixed(2) + '" x2="' + (x0 + L + pw).toFixed(2) + '" y1="' + y143.toFixed(2) + '" y2="' + y143.toFixed(2) + '" stroke="#777" stroke-width="0.5" stroke-dasharray="2 2"/>';
+  keys.filter(k => k !== curve).concat(keys.filter(k => k === curve)).forEach(k => {
+    const f = fs.cols[k], st = styles[k];
     const d = f.map((v, j) => (j ? 'L' : 'M') + X(xs[j]).toFixed(2) + ' ' + Y(Math.max(ymin, Math.min(ymax, v))).toFixed(2)).join('');
-    s += '<path d="' + d + '" fill="none" stroke="' + (main ? OI[0] : '#bbbbbb') + '" stroke-width="' + (main ? 1 : 0.5) + '"/>';
+    s += '<path d="' + d + '" fill="none" stroke="' + st.col + '" stroke-width="' + st.sw + '"' + (st.dash ? ' stroke-dasharray="' + st.dash + '"' : '') + '/>';
   });
   const r = fscResolution(fs, curve);
-  if (r.res) { const xr = useF ? (fs.xKind === 'freq' ? r.xc : r.xc / (r.sc.box * r.sc.apix)) : r.xc;
+  if (r.res) { const xr = useF ? (fs.xKind === 'freq' ? r.xc : r.xc / (r.sc.box * r.sc.apix)) : r.xc, lbl = r.res.toFixed(2) + ' Å', lw = estW(lbl, fsz, true);
     s += '<circle cx="' + X(xr).toFixed(2) + '" cy="' + y143.toFixed(2) + '" r="1.5" fill="' + OI[5] + '"/>';
-    s += T(X(xr) + 3, y143 - 3, r.res.toFixed(2) + ' Å', fsz, ' font-weight="bold" class="fscLabel"'); }
+    s += X(xr) + 3 + lw <= x0 + w - 2 ? T(X(xr) + 3, y143 - 3, lbl, fsz, ' font-weight="bold" class="fscLabel"')
+      : T(Math.max(x0 + L + 2 + lw, Math.min(X(xr) - 3, x0 + w - 2)), y143 - 3, lbl, fsz, ' text-anchor="end" font-weight="bold" class="fscLabel"'); }
+  if (leg.rows.length) {
+    s += '<g class="fscLegend">';
+    const ly0 = y0 + Tp + ph + fsz * 2.55 + leg.z * 0.95;
+    leg.rows.forEach((row, ri) => {
+      let lx = Math.max(x0 + 2, Math.min(x0 + L, x0 + w - 2 - row.w)); const ry = ly0 + ri * leg.lrh, sy = ry - leg.z * 0.32;
+      row.items.forEach(it => {
+        const st = styles[it.k];
+        s += '<g class="fscLegItem" data-curve="' + esc(it.k) + '"><line x1="' + lx.toFixed(2) + '" x2="' + (lx + leg.sw).toFixed(2) + '" y1="' + sy.toFixed(2) + '" y2="' + sy.toFixed(2) + '" stroke="' + st.col + '" stroke-width="' + st.sw + '"' + (st.dash ? ' stroke-dasharray="' + st.dash + '"' : '') + '/>';
+        s += T(lx + leg.sw + 2.5, ry, it.lbl, leg.z, ' class="fscLeg"' + (st.main ? ' font-weight="bold"' : '')) + '</g>';
+        lx += it.iw + leg.cg;
+      });
+    });
+    s += '</g>';
+  }
   return s + '</g>';
 }
 
@@ -584,7 +646,7 @@ function render() {
   renderWarnings(fig && fig.P); renderJobs(fig && fig.P); renderFsc(); renderImages();
   $('fitModel').value = S.fit.model; $('fitCC').value = S.fit.cc; $('fitNote').value = S.fit.note;
   $('pdbNote').textContent = S.pdb ? S.pdb.name + ' · ' + S.pdb.chains.length + ' chain' + (S.pdb.chains.length === 1 ? '' : 's') + ', ' + fmtN(S.pdb.residues) + ' residues, ' + fmtN(S.pdb.atoms) + ' non-H atoms' : '';
-  $('o-widthMM').value = String(opt.widthMM); $('o-fs').value = opt.fs; $('o-showSide').checked = opt.showSide; $('o-showParams').checked = opt.showParams; $('o-dpi').value = String(opt.dpi);
+  $('o-widthMM').value = String(opt.widthMM); $('o-fs').value = opt.fs; $('o-showSide').checked = opt.showSide; $('o-showParams').checked = opt.showParams; $('o-fscMainOnly').checked = opt.fscMainOnly; $('o-dpi').value = String(opt.dpi);
   if (!fig) { $('paper').innerHTML = '<div id="empty">Load local files (.mrc, .pdb/.cif, FSC, images), a cryoSPARC project, or the example data to draw the workflow.</div>'; $('figNote').textContent = ''; return; }
   $('paper').innerHTML = fig.svg;
   $('figNote').textContent = (S.finalUid ? fig.P.jobs.length + ' jobs on the path to ' + S.finalUid : 'Model fit') + ' · ' + opt.widthMM + ' mm wide';
@@ -680,6 +742,7 @@ $('o-widthMM').onchange = e => { opt.widthMM = +e.target.value; saveOpt(); rende
 $('o-fs').onchange = e => { const v = +e.target.value; if (v >= 5 && v <= 14) { opt.fs = v; saveOpt(); } render(); };
 $('o-showSide').onchange = e => { opt.showSide = e.target.checked; saveOpt(); render(); };
 $('o-showParams').onchange = e => { opt.showParams = e.target.checked; saveOpt(); render(); };
+$('o-fscMainOnly').onchange = e => { opt.fscMainOnly = e.target.checked; saveOpt(); render(); };
 $('o-dpi').onchange = e => { opt.dpi = +e.target.value; saveOpt(); };
 const dz = $('drop');
 ['dragenter', 'dragover'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); dz.classList.add('over'); }));
