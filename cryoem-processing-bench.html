@@ -325,10 +325,36 @@ function ensureAuto(pref, kind, fn) {
   S.jobs[uid] = parseJobDoc({uid, type, title, status: 'completed', auto: true, autoSlot: slot}); S.finalUid = '';
   return uid;
 }
+const relOf = f => (f.webkitRelativePath || f._rel || '').replace(/\\/g, '/').replace(/^[.\/]+/, '');
+function keepRel(rel) {
+  if (!rel.includes('/')) return 1;
+  const p = rel.split('/').filter(Boolean), fn = p[p.length - 1] || '';
+  if (!fn || /^\./.test(fn)) return 0;
+  if (/^J\d+$/i.test(p[0])) return p.length === 2 && fn.toLowerCase() === 'job.json' ? 2 : 0;
+  if (p.length === 3) return /^J\d+$/i.test(p[1]) && fn.toLowerCase() === 'job.json' ? 2 : 0;
+  if (p.length === 2) return fn.toLowerCase() === 'job.json' ? 2 : /\.(json|pdb|ent|mmcif|cif|xml|txt|csv|tsv|dat|png|jpe?g|gif|webp)$/i.test(fn) ? 1 : 0;
+  return 0;
+}
 async function loadFiles(list) {
-  const files = Array.from(list || []).sort((a, b) => (/\.json$/i.test(b.name) ? 1 : 0) - (/\.json$/i.test(a.name) ? 1 : 0)); let n = 0;
+  const jobFiles = [], files = []; let jn = 0, n = 0;
+  for (const f of Array.from(list || [])) { const rel = relOf(f), k = keepRel(rel); if (k === 2) jobFiles.push(f); else if (k === 1 && (!rel.includes('/') || !(f.size > 33554432))) files.push(f); }
+  jobFiles.sort((a, b) => (uidNum(relOf(a).split('/').slice(-2)[0]) || 0) - (uidNum(relOf(b).split('/').slice(-2)[0]) || 0));
+  files.sort((a, b) => (/\.json$/i.test(b.name) ? 1 : 0) - (/\.json$/i.test(a.name) ? 1 : 0));
+  for (let i = 0; i < jobFiles.length; i += 50) {
+    const b = jobFiles.slice(i, i + 50), txts = await Promise.all(b.map(f => readText(f).catch(e => { warn.push(f.name + ': ' + (e && e.message || e)); return null; })));
+    for (let k = 0; k < txts.length; k++) {
+      if (txts[k] == null) continue;
+      try {
+        const obj = JSON.parse(txts[k]);
+        if (obj && obj.app && obj.schemaVersion) { openProject(obj); n++; continue; }
+        const d = parseJobDoc(obj);
+        if (d) { if (S.jobs[d.uid] && !S.jobs[d.uid].auto) warn.push(d.uid + ' was loaded twice; the later file was kept.'); S.jobs[d.uid] = d; jn++; }
+      } catch (e) { warn.push(b[k].name + ': ' + (e && e.message || e)); }
+    }
+    if (jn) { toast('Read ' + jn + ' job' + (jn === 1 ? '' : 's')); if (i + 50 < jobFiles.length) await new Promise(r => setTimeout(r, 0)); }
+  }
   for (const f of files) {
-    const name = f.webkitRelativePath || f.name, low = name.toLowerCase();
+    const name = relOf(f) || f.name, low = name.toLowerCase();
     try {
       if (/\.json$/.test(low)) {
         const obj = JSON.parse(await readText(f));
@@ -367,6 +393,7 @@ async function loadFiles(list) {
       }
     } catch (e) { warn.push(f.name + ': ' + (e && e.message || e)); }
   }
+  if (jn) { toast('Read ' + jn + ' job' + (jn === 1 ? '' : 's')); n = 0; }
   afterLoad(); if (n) toast('Read ' + n + ' file' + (n === 1 ? '' : 's'));
 }
 function afterLoad() {
@@ -749,8 +776,9 @@ const dz = $('drop');
 ['dragleave', 'drop'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); if (t === 'drop' || e.target === dz) dz.classList.remove('over'); }));
 document.addEventListener('drop', async e => {
   const items = e.dataTransfer && e.dataTransfer.items, out = [];
-  const walk = (en, path) => new Promise(res => { if (en.isFile) en.file(f => { try { Object.defineProperty(f, 'webkitRelativePath', {value: path + f.name}); } catch (x) {} out.push(f); res(); }, () => res());
-    else if (en.isDirectory) { const rd = en.createReader(), all = []; const next = () => rd.readEntries(es => { if (!es.length) Promise.all(all.map(c => walk(c, path + en.name + '/'))).then(res); else { all.push(...es); next(); } }, () => res()); next(); } else res(); });
+  const walk = (en, path) => new Promise(res => { const rel = path + en.name, d = path ? path.split('/').length - 1 : 0;
+    if (en.isFile) { if (d && !keepRel(rel)) return res(); en.file(f => { if (path) { try { Object.defineProperty(f, 'webkitRelativePath', {value: rel}); } catch (x) { f._rel = rel; } } out.push(f); res(); }, () => res()); }
+    else if (en.isDirectory && (d === 0 || (d === 1 && !/^J\d+$/i.test(path.split('/')[0]) && /^J\d+$/i.test(en.name)))) { const rd = en.createReader(), all = []; const next = () => rd.readEntries(es => { if (!es.length) Promise.all(all.map(c => walk(c, rel + '/'))).then(res); else { all.push(...es); next(); } }, () => res()); next(); } else res(); });
   if (items && items.length && items[0].webkitGetAsEntry) { await Promise.all(Array.from(items).map(it => it.webkitGetAsEntry()).filter(Boolean).map(en => walk(en, ''))); loadFiles(out); }
   else loadFiles(e.dataTransfer.files);
 });
