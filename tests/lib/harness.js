@@ -63,9 +63,10 @@ function H(p) {
           });
           const texts = [], clipped = [];
           Array.from(svgEl.querySelectorAll('text')).forEach(el => {
-            const s = el.textContent || ''; if (!s.trim()) return;
+            const s = el.textContent || ''; if (!s.trim() || el.closest('defs,clipPath,mask,symbol,pattern')) return;
+            const b = bb(el); if (!(b.w > 0 && b.h > 0)) return;
             const cg = el.closest('g.card'), cb = cg ? cardMap.get(cg) : null;
-            const tb = Object.assign({t: s, text: s, job: (cg && cg.getAttribute('data-job')) || el.getAttribute('data-job') || '', cls: el.getAttribute('class') || ''}, bb(el));
+            const tb = Object.assign({t: s, text: s, job: (cg && cg.getAttribute('data-job')) || el.getAttribute('data-job') || '', cls: el.getAttribute('class') || ''}, b);
             texts.push(tb);
             if (!fits(tb, root, tTol) || (cb && !fits(tb, cb, tTol))) clipped.push(s);
           });

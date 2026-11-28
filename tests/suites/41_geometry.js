@@ -57,6 +57,23 @@ suite('41_geometry', async ({check, attempt, open, H}) => {
     const ok = md.clipped.includes('overflows-card-rect-while-inside-root') && !md.clipped.includes('fits') && over && fits(over, md.root, 2);
     check('catch-clipped-card', ok, md.clipped.join(' | '));
   });
+  await attempt('ignore-nonrendered-text', async () => {
+    const svgDefs = '<svg xmlns="http://www.w3.org/2000/svg" width="240pt" height="100pt" viewBox="0 0 240 100" font-family="Arial">' +
+      '<defs><text id="tpl" x="10" y="20" font-size="10">tpl-in-defs</text></defs>' +
+      '<clipPath id="cp"><text x="10" y="20" font-size="10">tpl-in-clip</text></clipPath>' +
+      '<g class="card" data-job="J1"><rect x="20" y="20" width="120" height="50"/>' +
+      '<defs><text x="25" y="35" font-size="10">card-defs-text</text></defs>' +
+      '<text x="25" y="35" font-size="10" display="none">card-hidden-text</text>' +
+      '<text x="25" y="35" font-size="0">card-zero-font</text>' +
+      '<text x="28" y="45" font-size="10">visible-card-text</text></g>' +
+      '<text x="-500" y="-500" font-size="10">visible-escaped</text></svg>';
+    const mn = await h.svgBoxes(svgDefs);
+    const names = mn.texts.map(t => t.t);
+    const allPos = mn.texts.every(t => t.w > 0 && t.h > 0);
+    const ok = allPos && JSON.stringify(names) === JSON.stringify(['visible-card-text', 'visible-escaped']) &&
+      JSON.stringify(mn.clipped) === JSON.stringify(['visible-escaped']);
+    check('ignore-nonrendered-text', ok, JSON.stringify({names, clipped: mn.clipped}));
+  });
   check('no-errors', errs.length === 0, errs.join(' / '));
   await close();
 });
