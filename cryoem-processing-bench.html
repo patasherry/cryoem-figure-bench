@@ -459,14 +459,14 @@ function inflow(j) {
 /* Output groups of the main type of a job, and which of them a job on the path consumed. */
 function outflow(j, onPath) {
   const used = new Set(); Object.values(S.jobs).forEach(k => { if (onPath.has(k.uid)) connections(k).forEach(c => { if (c.job_uid === j.uid) used.add(c.group_name); }); });
-  const gs = j.output_result_groups.filter(g => !g.passthrough && isFinite(g.num_items));
+  const gs = j.output_result_groups.filter(g => g && !g.passthrough && g.num_items != null && typeof g.num_items !== 'boolean' && g.num_items !== '' && isFinite(g.num_items));
   const typ = gs.some(g => g.type === 'particle') ? 'particle' : gs.some(g => g.type === 'exposure') ? 'exposure' : gs.some(g => g.type === 'template') ? 'template' : '';
-  return gs.filter(g => g.type === typ || (typ === 'particle' && g.type === 'template')).map(g => ({name: g.name, type: g.type, n: g.num_items, used: used.has(g.name)}));
+  return gs.filter(g => g.type === typ && g.num_items > 0 && !(typ === 'particle' && /^templates?_/i.test(g.name || ''))).map(g => ({name: g.name || '', type: g.type, n: g.num_items, used: used.has(g.name)}));
 }
 const PARAMS = [['psize_A', v => v + ' Å/px'], ['accel_kv', v => v + ' kV'], ['total_dose_e_per_A2', v => v + ' e⁻/Å²'], ['diameter', v => 'Ø ' + v + ' Å'], ['box_size_pix', v => 'box ' + v + ' px'],
   ['class2D_K', v => v + ' classes'], ['abinit_K', v => v + ' classes'], ['refine_symmetry', v => v + ' symmetry'], ['sharpen_bfactor', v => 'B = ' + v + ' Å²']];
 const paramLine = j => PARAMS.map(([k, f]) => { const v = param(j, k); return v === undefined || v === null || v === '' ? '' : f(v); }).concat(j.note || '').filter(Boolean).join(' · ');
-const shortGroup = n => n.replace(/^particles_/, '').replace(/^exposures_/, '').replace(/^templates_/, 'classes ');
+const shortGroup = n => { const s = String(n == null ? '' : n), r = s.replace(/^(?:particles?|exposures?|micrographs?|imported_movies|movies?|templates?|volumes?)_+/i, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim(); return r || s.replace(/_/g, ' ').trim(); };
 const unit = t => t === 'particle' ? 'particles' : t === 'exposure' ? 'micrographs' : t === 'template' ? 'classes' : 'items';
 
 /* ---------- figure: shared bits ---------- */

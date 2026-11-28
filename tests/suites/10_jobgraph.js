@@ -1,5 +1,7 @@
 // Job graph from job.json files: the default final job, the path to it, side branches, and the counts on the arrows.
-const {suite} = require('../lib/harness');
+const {suite, fits, overlaps} = require('../lib/harness');
+const jbuf = doc => ({name: doc.uid + '.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(doc))});
+const pairOverlaps = cards => { const out = []; for (let i = 0; i < cards.length; i++) for (let j = i + 1; j < cards.length; j++) if (overlaps(cards[i], cards[j])) out.push(cards[i].job + 'x' + cards[j].job); return out; };
 suite('10_jobgraph', async ({check, attempt, open, H, allJobs, jobFile, EXP}) => {
   const {p, close} = await open(); const h = H(p);
   await h.loadFiles(allJobs());
@@ -14,7 +16,37 @@ suite('10_jobgraph', async ({check, attempt, open, H, allJobs, jobFile, EXP}) =>
   // percent kept: J9 takes 912,455 of the 1,744,210 particles that went into J8
   await attempt('pct/J9', async () => { const t = await h.flowText('J9'); check('pct/J9', t && t.includes('(52.3%)'), t); });
   await attempt('stage/J10', async () => { const t = await h.cardText('J10'); check('stage/J10', t.startsWith('3D classification'), t); });
-  await attempt('used-group', async () => { const t = await h.cardText('J10'); check('used-group', /class_0 512,004 ✓/.test(t), t); });
+  await attempt('used-group', async () => { const t = await h.cardText('J10'); check('used-group', /class 0 512,004 ✓/.test(t), t); });
+  await attempt('omit-incomplete', async () => {
+    const t1 = await h.cardText('J1'), t2 = await h.cardText('J2');
+    check('omit-incomplete', !/incomplete/i.test(t1) && !/incomplete/i.test(t2) && !/\b0\b/.test(t2), t1 + ' // ' + t2);
+  });
+  await attempt('plain-curate', async () => {
+    const t4 = await h.cardText('J4');
+    check('plain-curate', t4.includes('accepted 4,390 ✓ · rejected 422') && !/exposures_/.test(t4), t4);
+  });
+  await attempt('plain-select2d', async () => {
+    const t8 = await h.cardText('J8');
+    check('plain-select2d', t8.includes('selected 912,455 ✓ · excluded 831,755') && !/particles_|templates_|classes selected|classes excluded|\b31\b|\b69\b/.test(t8), t8);
+  });
+  await attempt('plain-classes', async () => {
+    const t9 = await h.cardText('J9'), t10 = await h.cardText('J10');
+    const ok = t9.includes('class 0 401,233 · class 1 288,112 · class 2 223,110') &&
+      t10.includes('class 0 512,004 ✓ · class 1 220,300 · class 2 180,151') && !/class_/.test(t9) && !/class_/.test(t10);
+    check('plain-classes', ok, t9 + ' // ' + t10);
+  });
+  await attempt('export-svg-geometry', async () => {
+    const svg183 = await h.exportSvg(), m183 = await h.svgBoxes(svg183), ov183 = pairOverlaps(m183.cards);
+    await p.selectOption('#o-widthMM', '89');
+    const svg89 = await h.exportSvg(), m89 = await h.svgBoxes(svg89), ov89 = pairOverlaps(m89.cards);
+    await p.selectOption('#o-widthMM', '183');
+    const cleanText = !/incomplete|class_\d|templates_|classes selected/i.test(svg183) &&
+      svg183.includes('accepted 4,390 ✓ · rejected 422') && svg183.includes('selected 912,455 ✓ · excluded 831,755') &&
+      svg89.includes('selected 912,455 ✓ · excluded 831,755');
+    const geomOk = m183.clipped.length === 0 && ov183.length === 0 && m183.cards.every(c => fits(c, m183.root, 2)) &&
+      m89.clipped.length === 0 && ov89.length === 0 && m89.cards.every(c => fits(c, m89.root, 2));
+    check('export-svg-geometry', cleanText && geomOk, 'clip183=' + m183.clipped.join('|') + ' clip89=' + m89.clipped.join('|') + ' ov=' + ov183.concat(ov89).join(','));
+  });
   await attempt('show-side', async () => { await p.check('#o-showSide'); const c = await h.cards(); check('show-side', EXP.side.every(u => c.includes(u)), c.join(',')); await p.uncheck('#o-showSide'); });
   await attempt('final-change', async () => { await p.selectOption('#finalSel', 'J8'); const c = await h.cards(); check('final-change', JSON.stringify(c) === JSON.stringify(EXP.path.slice(0, 8)), c.join(',')); await p.selectOption('#finalSel', EXP.final); });
   await close();
@@ -22,5 +54,43 @@ suite('10_jobgraph', async ({check, attempt, open, H, allJobs, jobFile, EXP}) =>
   const o = await open(); const h2 = H(o.p);
   await h2.loadFiles(allJobs().filter(f => !f.includes('/J9/') && !f.includes('\\J9\\')));
   await attempt('missing-parent', async () => { const w = await h2.warnings(); check('missing-parent', w.some(t => t.startsWith('J9 is a parent')), w.join(' / ')); });
+  // synthetic edge cases: J1 incomplete 0, single-nonempty curate, picker templates_selected echo, empty 3D class, and all-0 queued/failed jobs
+  await o.p.click('#clearBtn');
+  await h2.loadFiles([
+    jbuf({uid: 'J1', type: 'import_movies', title: 'Import Movies', status: 'completed', parents: [], input_slot_groups: [],
+      output_result_groups: [{name: 'imported_movies', type: 'exposure', num_items: 600, passthrough: false}, {name: 'imported_movies_incomplete', type: 'exposure', num_items: 0, passthrough: false}]}),
+    jbuf({uid: 'J2', type: 'curate_exposures_v2', title: 'Curate Exposures', status: 'completed', parents: ['J1'],
+      input_slot_groups: [{name: 'exposures', type: 'exposure', connections: [{job_uid: 'J1', group_name: 'imported_movies', type: 'exposure'}]}],
+      output_result_groups: [{name: 'exposures_accepted', type: 'exposure', num_items: 600, passthrough: false}, {name: 'exposures_rejected', type: 'exposure', num_items: 0, passthrough: false}]}),
+    jbuf({uid: 'J3', type: 'template_picker_gpu', title: 'Template Picker', status: 'completed', parents: ['J2'],
+      input_slot_groups: [{name: 'micrographs', type: 'exposure', connections: [{job_uid: 'J2', group_name: 'exposures_accepted', type: 'exposure'}]}],
+      output_result_groups: [{name: 'particles', type: 'particle', num_items: 120000, passthrough: false}, {name: 'micrographs', type: 'exposure', num_items: 600, passthrough: false}, {name: 'templates_selected', type: 'template', num_items: 24, passthrough: false}]}),
+    jbuf({uid: 'J4', type: 'hetero_refine', title: 'Hetero Refine', status: 'completed', parents: ['J3'],
+      input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J3', group_name: 'particles', type: 'particle'}]}],
+      output_result_groups: [{name: 'particles_class_0', type: 'particle', num_items: 80000, passthrough: false}, {name: 'particles_class_1', type: 'particle', num_items: 40000, passthrough: false}, {name: 'particles_class_2', type: 'particle', num_items: 0, passthrough: false}, {name: 'volume_class_0', type: 'volume', num_items: 1, passthrough: false}]}),
+    jbuf({uid: 'J5', type: 'nonuniform_refine_new', title: 'NU Refine', status: 'completed', parents: ['J4'],
+      input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J4', group_name: 'particles_class_0', type: 'particle'}]}, {name: 'volume', type: 'volume', connections: [{job_uid: 'J4', group_name: 'volume_class_0', type: 'volume'}]}],
+      output_result_groups: [{name: 'particles', type: 'particle', num_items: 80000, passthrough: false}, {name: 'volume', type: 'volume', num_items: 1, passthrough: false}]}),
+  ]);
+  await attempt('picker-and-zero-groups', async () => {
+    const t1 = await h2.cardText('J1'), t2 = await h2.cardText('J2'), t3 = await h2.cardText('J3'), t4 = await h2.cardText('J4'), f5 = await h2.flowText('J5');
+    const ok = !/incomplete|\b0\b/i.test(t1) && t2.includes('accepted 600 ✓') && !/rejected/i.test(t2) &&
+      !/templates|classes|\b24\b/i.test(t3) && t4.includes('class 0 80,000 ✓ · class 1 40,000') && !/class 2|class_/i.test(t4) &&
+      f5 === '80,000 particles (66.7%)';
+    check('picker-and-zero-groups', ok, [t1, t2, t3, t4, f5].join(' // '));
+  });
+  await o.p.click('#clearBtn');
+  await h2.loadFiles([
+    jbuf({uid: 'J1', type: 'patch_motion_correction_multi', title: 'Patch Motion Correction', status: 'failed', parents: [], input_slot_groups: [],
+      output_result_groups: [{name: 'micrographs', type: 'exposure', num_items: 0, passthrough: false}, {name: 'micrographs_incomplete', type: 'exposure', num_items: 0, passthrough: false}]}),
+    jbuf({uid: 'J2', type: 'select_2D', title: 'Select 2D', status: 'queued', parents: ['J1'],
+      input_slot_groups: [{name: 'exposures', type: 'exposure', connections: [{job_uid: 'J1', group_name: 'micrographs', type: 'exposure'}]}],
+      output_result_groups: [{name: 'particles_selected', type: 'particle', num_items: 0, passthrough: false}, {name: 'particles_excluded', type: 'particle', num_items: 0, passthrough: false}, {name: 'templates_selected', type: 'template', num_items: 31, passthrough: false}]}),
+  ]);
+  await attempt('all-zero-omitted', async () => {
+    const t1 = await h2.cardText('J1'), t2 = await h2.cardText('J2');
+    const ok = !/\b0\b|incomplete/i.test(t1) && !/\b0\b|\b31\b|\bselected\b|\bexcluded\b|templates|classes/i.test(t2);
+    check('all-zero-omitted', ok, t1 + ' // ' + t2);
+  });
   await o.close();
 });
