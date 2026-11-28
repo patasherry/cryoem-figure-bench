@@ -39,6 +39,23 @@
     "J4_exposures_accepted.cs": 4390,
     "J4_000_exposures_accepted.cs": 4000
   },
+  "ctf": {
+    "fit_median_A": 3.76,
+    "defocus_p5_um": 0.959,
+    "defocus_p95_um": 2.39,
+    "by_file": {
+      "J4_exposures_accepted.cs": {
+        "fit_median_A": 3.76,
+        "defocus_p5_um": 0.959,
+        "defocus_p95_um": 2.39
+      },
+      "J4_000_exposures_accepted.cs": {
+        "fit_median_A": 5.38,
+        "defocus_p5_um": 1.269,
+        "defocus_p95_um": 2.691
+      }
+    }
+  },
   "pdb": {
     "id": "9SYN",
     "chains": [

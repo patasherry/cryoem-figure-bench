@@ -45,6 +45,7 @@ The **Final job** menu starts at the newest completed refinement or post-process
 - **Resolution**: the first shell where the chosen FSC curve falls below 0.143, interpolated linearly. For a `[txt]` curve, resolution = box size × pixel size / wave number. The default curve is the corrected one (`fsc_noisesub` or a column named "corrected"), then tight, loose and no mask.
 - **Box and pixel size**: typed values first, otherwise the MRC header of a map from the same job (cell length / grid size).
 - **Atomic model statistics**: from the first model in a loaded `.pdb` or `.cif` file (primary conformer only, excluding solvent waters and hydrogens for non-H atom and B-factor counts).
+- **CTF fit and defocus**: median of `ctf/ctf_fit_to_A` (Å) and 5th–95th percentile of mean defocus `(ctf/df1_A + ctf/df2_A) / 2` (µm, falling back to `ctf/df1_A` if `ctf/df2_A` is absent) read from an accepted exposures `.cs` file and shown on the CTF estimation or exposure curation card.
 
 ## Supported files
 
@@ -55,7 +56,7 @@ The **Final job** menu starts at the newest completed refinement or post-process
 | `.pdb`, `.ent`, `.cif`, `.mmcif` | Model/entry id, polymer chains, residue and non-H atom counts, ligands, mean B-factor (Å²), header `CC_mask` |
 | FSC `.txt` (GUI download) | Wave number and every FSC column |
 | FSC `.xml` (EMDB format) | Spatial frequency (1/Å) and FSC |
-| `.cs` | Row count from the NumPy header |
+| `.cs` | Row count from the NumPy header; median CTF fit (Å) and 5th–95th percentile defocus range (µm) from accepted exposure `.cs` files |
 | `.png`, `.jpg`, `.gif`, `.webp` | Shown on a job card or the model-fit card |
 | `.json` project | A project saved by this app |
 

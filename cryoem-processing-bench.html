@@ -165,14 +165,58 @@ const outGroup = (j, name) => j.output_result_groups.find(g => g.name === name);
 
 /* ---------- parsing: .cs (NumPy .npy) ---------- */
 /* Reads only the header and returns the row count, or null if the file is not .npy. */
-function npyRows(buf) {
-  const b = new Uint8Array(buf);
-  if (b.length < 12 || b[0] !== 0x93 || String.fromCharCode(b[1], b[2], b[3], b[4], b[5]) !== 'NUMPY') return null;
-  const major = b[6], dv = new DataView(buf);
-  const hl = major === 1 ? dv.getUint16(8, true) : dv.getUint32(8, true), off = major === 1 ? 10 : 12;
-  let h = ''; for (let i = off; i < Math.min(b.length, off + hl); i++) h += String.fromCharCode(b[i]);
-  const m = /'shape'\s*:\s*\(\s*(\d+)\s*,?/.exec(h);
-  return m ? +m[1] : null;
+const npyRows = buf => { const c = parseCs(buf, false); return c ? c.rows : null; };
+function parseCs(buf, wantCtf) {
+  if (!buf || buf.byteLength < 10) return null;
+  const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf), dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b[0] !== 0x93 || String.fromCharCode(b[1], b[2], b[3], b[4], b[5]) !== 'NUMPY') return null;
+  const major = b[6]; if (major < 1 || major > 3 || (major > 1 && b.length < 12)) return null;
+  const off = major === 1 ? 10 : 12, hl = major === 1 ? dv.getUint16(8, true) : dv.getUint32(8, true), d0 = off + hl;
+  const h = new TextDecoder().decode(b.subarray(off, Math.min(b.length, d0)));
+  let p = 0, hd; const ws = () => { while (p < h.length && h.charCodeAt(p) <= 32) p++; };
+  const rd = d => {
+    if (d > 8) throw 0; ws(); if (p >= h.length) throw 0; let c = h[p];
+    if ((c === 'b' || c === 'u' || c === 'B' || c === 'U') && (h[p + 1] === "'" || h[p + 1] === '"')) c = h[++p];
+    if (c === "'" || c === '"') { p++; let s = ''; while (p < h.length && h[p] !== c) { if (h[p] === '\\' && ++p >= h.length) throw 0; s += h[p++]; } if (h[p++] !== c) throw 0; return s; }
+    if (c === '{') { p++; const o = {}; for (;;) { ws(); if (h[p] === '}') { p++; return o; } const k = rd(d + 1); if (typeof k !== 'string') throw 0; ws(); if (h[p++] !== ':') throw 0; o[k] = rd(d + 1); ws(); if (h[p] === ',') p++; else if (h[p] !== '}') throw 0; } }
+    if (c === '[' || c === '(') { const e = c === '[' ? ']' : ')'; p++; const a = []; for (;;) { ws(); if (h[p] === e) { p++; return a; } a.push(rd(d + 1)); ws(); if (h[p] === ',') p++; else if (h[p] !== e) throw 0; } }
+    for (const [kw, v] of [['True', true], ['False', false], ['None', null]]) if (h.startsWith(kw, p) && !/\w/.test(h[p + kw.length] || '')) { p += kw.length; return v; }
+    const m = /^-?\d+/.exec(h.slice(p)); if (!m) throw 0; p += m[0].length; if (h[p] === 'L') p++; return +m[0];
+  };
+  try { hd = rd(0); ws(); if (p < h.length) return null; } catch (e) { return null; }
+  if (!hd || typeof hd !== 'object' || Array.isArray(hd) || !Array.isArray(hd.shape) || !hd.shape.length || hd.shape.some(n => typeof n !== 'number' || n < 0 || n % 1)) return null;
+  const rows = hd.shape[0];
+  if (hd.fortran_order === true || hd.shape.slice(1).some(n => n !== 1) || !Array.isArray(hd.descr)) return {rows};
+  const fsz = x => {
+    if (!Array.isArray(x) || x.length < 2) return null;
+    let mult = 1;
+    if (x.length > 2 && x[2] != null) { if (Array.isArray(x[2])) { if (x[2].some(n => typeof n !== 'number' || n < 0 || n % 1)) return null; mult = x[2].reduce((a, n) => a * n, 1); } else if (typeof x[2] === 'number' && x[2] >= 0 && !(x[2] % 1)) mult = x[2]; else return null; }
+    const dt = x[1]; let base = null;
+    if (typeof dt === 'string') { if (dt === '?' || dt === '|b1' || dt === 'b1') base = 1; else if (!/^[<>=|]?O/.test(dt)) { const m = /^[<>=|]?([biufcmMSUV])(\d+)/.exec(dt); if (m && (+m[2] || /[VSU]/.test(m[1]))) base = m[1] === 'U' ? 4 * +m[2] : +m[2]; } }
+    else if (Array.isArray(dt)) { base = 0; for (const sub of dt) { const s = fsz(sub); if (s == null) return null; base += s; } }
+    return base == null ? null : base * mult;
+  };
+  let stride = 0, cf = null, d1 = null, d2 = null;
+  for (const x of hd.descr) {
+    const sz = fsz(x); if (sz == null) return {rows};
+    const nm = Array.isArray(x[0]) ? x[0][1] : x[0], fm = typeof x[1] === 'string' && /^([<>=|]?)f([48])$/.exec(x[1]);
+    if (fm && sz === +fm[2]) { const col = {off: stride, le: fm[1] !== '>', f8: fm[2] === '8'}; if (nm === 'ctf/ctf_fit_to_A') cf = col; else if (nm === 'ctf/df1_A') d1 = col; else if (nm === 'ctf/df2_A') d2 = col; }
+    stride += sz;
+  }
+  const hasCtf = !!(cf || d1 || d2);
+  if (!wantCtf || !rows || !stride || !hasCtf) return hasCtf ? {rows, hasCtf: true} : {rows};
+  if (b.length < d0 + rows * stride) return {rows, hasCtf: true};
+  const rdF = (c, r) => c.f8 ? dv.getFloat64(r + c.off, c.le) : dv.getFloat32(r + c.off, c.le), fits = [], dfs = [];
+  for (let i = 0; i < rows; i++) {
+    const r = d0 + i * stride;
+    if (cf) { const v = rdF(cf, r); if (isFinite(v) && v > 0) fits.push(v); }
+    if (d1 && d2) { const v1 = rdF(d1, r), v2 = rdF(d2, r); if (isFinite(v1) && isFinite(v2) && v1 + v2 > 0) dfs.push((v1 + v2) / 20000); }
+    else if (d1 || d2) { const v = rdF(d1 || d2, r); if (isFinite(v) && v > 0) dfs.push(v / 10000); }
+  }
+  const pct = (a, q) => { if (!a.length) return null; const k = q * (a.length - 1), lo = Math.floor(k), hi = Math.ceil(k); return +(a[lo] + (a[hi] - a[lo]) * (k - lo)).toFixed(6); };
+  fits.sort((a, b) => a - b); dfs.sort((a, b) => a - b);
+  const fit = pct(fits, 0.5), df1 = pct(dfs, 0.05), df2 = pct(dfs, 0.95);
+  return {rows, hasCtf: true, ctf: fit != null || df1 != null ? {fit, df1, df2} : null};
 }
 
 /* ---------- parsing: MRC header ---------- */
@@ -362,10 +406,13 @@ async function loadFiles(list) {
         const d = parseJobDoc(obj);
         if (d) { if (S.jobs[d.uid] && !S.jobs[d.uid].auto) warn.push(d.uid + ' was loaded twice; the later file was kept.'); S.jobs[d.uid] = d; n++; }
       } else if (/\.cs$|\.npy$/.test(low)) {
-        const rows = npyRows(await readBuf(f, 131072));
-        if (rows == null) { warn.push(f.name + ' is not a NumPy (.cs) file.'); continue; }
-        const pref = jobPrefix(name), job = !hasRealJobs() ? ensureAuto(pref, 'cs', f.name) : pref;
-        S.cs = S.cs.filter(c => c.name !== f.name); S.cs.push({name: f.name, job, rows}); n++;
+        const want = !/particle|template|volume|mask|rejected|incomplete|excluded|fail/i.test(f.name);
+        let cs = parseCs(await readBuf(f, 131072), want);
+        if (!cs) { warn.push(f.name + ' is not a NumPy (.cs) file.'); continue; }
+        if (want && cs.hasCtf && !cs.ctf && f.size > 131072 && f.size <= 134217728) cs = parseCs(await readBuf(f), true) || cs;
+        const pref = jobPrefix(name), m = !pref && cs.ctf && hasRealJobs() ? Object.values(S.jobs).filter(j => (stageOf(j) === 'Exposure curation' || stageOf(j) === 'CTF estimation') && j.output_result_groups.some(g => g.type === 'exposure' && !/rejected|incomplete|excluded|fail/i.test(g.name) && g.num_items === cs.rows)) : [];
+        const job = !hasRealJobs() ? ensureAuto(pref, 'cs', cs.ctf ? 'exposure_' + f.name : f.name) : (pref || (m.length === 1 ? m[0].uid : pref));
+        S.cs = S.cs.filter(c => c.name !== f.name); S.cs.push(cs.ctf ? {name: f.name, job, rows: cs.rows, ctf: cs.ctf} : {name: f.name, job, rows: cs.rows}); n++;
       } else if (/\.mrcs?$|\.map$/.test(low)) {
         const h = mrcHeader(await readBuf(f, 1024));
         if (!h) { warn.push(f.name + ' has no readable MRC header.'); continue; }
@@ -420,16 +467,16 @@ function afterLoad() {
 const STAGES = [
   ['Import', /^import_/],
   ['CTF / motion refinement', /reference_motion|ctf_refine|exposure_group/],
-  ['Motion correction', /motion_correction|motioncor/],
-  ['CTF estimation', /ctf_estimation|ctffind|gctf/],
-  ['Exposure curation', /curate_exposures|exposure_sets/],
+  ['Motion correction', /motion_correction|patch_motion|motioncor|micrograph_denois|denoise_micrograph/],
+  ['CTF estimation', /ctf_estimation|patch_ctf|ctffind|gctf/],
+  ['Exposure curation', /curate_exposures|exposure_sets|(?:rtp|live).*exposure|exposure_export|export_exposures?|rtp_worker|junk_detect|detect_junk|micrograph_junk|denois/],
   ['Particle picking', /picker|topaz|inspect_picks|manual_pick|filament/],
-  ['Extraction', /extract|downsample|restack/],
+  ['Extraction', /extract|downsample|restack|(?:rtp|live).*particle|particle_export|export_particles?|live_export|particle_sets|remove_duplicates|dedup|subset|filter_by_stat|by_stat|curate_particles/],
   ['2D classification', /class_?2d|select_?2d|auto_select_2d|rebalance/],
   ['Ab-initio', /abinit/],
-  ['3D classification', /hetero_refine|class_?3d|var_?3d|3dva/],
+  ['3D classification', /hetero_refine|class_?3d|var_?3d|3d_?va|3d_?var|sym_expand|symmetry_expan|subtract|(?:3d)?flex(?!_?reconstruct)/],
   ['Refinement', /refine|reconstruct/],
-  ['Post-processing', /sharpen|local_resolution|local_filter|validation|deepemhancer|resolog|threedfsc|volume_tools|mask/],
+  ['Post-processing', /sharpen|local_resolution|local_filter|validation|deepemhancer|resolog|threedfsc|volume_tools|mask|orientation_diagnostics|orient_diag|cfar/],
   ['Model fit', /model|chimera|phenix/]];
 const MANUAL_STAGES = [['Import', 'import_movies', 'exposure'], ['Motion correction', 'patch_motion_correction', 'exposure'], ['CTF estimation', 'patch_ctf_estimation', 'exposure'],
   ['Exposure curation', 'curate_exposures', 'exposure'], ['Particle picking', 'blob_picker', 'particle'], ['Extraction', 'extract_micrographs', 'particle'],
@@ -583,6 +630,20 @@ function buildFigure() {
     else if (of.length > 1 || (of.length === 1 && /select|curate|class|hetero|abinit/.test(j.type))) lines.push([of.slice(0, 4).map(g => shortGroup(g.name) + ' ' + fmtN(g.n) + (g.used ? ' ✓' : '')).join(' · '), fs * 0.9, false]);
     if (opt.showParams) { const pl = paramLine(j); if (pl) lines.push([pl, fs * 0.9, false]); }
     fscs.forEach(f => { const c = f.cols[S.fscUser.curve] ? S.fscUser.curve : defaultCurve(f.cols), r = fscResolution(f, c); lines.push([r.res ? 'Resolution ' + r.res.toFixed(2) + ' Å (FSC 0.143, ' + c + ')' : 'Resolution not reported: ' + r.why, fs, !!r.res]); });
+    if (st === 'CTF estimation' || st === 'Exposure curation') {
+      const ag = j.output_result_groups.filter(g => g.type === 'exposure' && !/rejected|incomplete|excluded|fail/i.test(g.name));
+      let best = null, bs = -1;
+      S.cs.forEach(c => {
+        if (c.job !== uid || !c.ctf || /particle|template|volume|mask|rejected|incomplete|excluded|fail/i.test(c.name)) return;
+        const sc = (of.some(g => g.used && g.type === 'exposure' && !/rejected|incomplete|excluded|fail/i.test(g.name) && g.n === c.rows) ? 4 : 0) + (ag.some(g => g.num_items === c.rows) ? 2 : 0) + (!/^J\d+_\d{3}_/i.test(c.name) ? 1 : 0);
+        if (sc >= bs) { best = c; bs = sc; }
+      });
+      if (best) {
+        const fp = best.ctf.fit != null ? 'CTF fit ' + best.ctf.fit.toFixed(2) + ' Å' : '', dp = best.ctf.df1 != null && best.ctf.df2 != null ? 'defocus ' + best.ctf.df1.toFixed(2) + '–' + best.ctf.df2.toFixed(2) + ' µm' : '';
+        if (fp && dp) { const both = fp + ' · ' + dp; if (textW(both, fs * 0.9, false) <= tw) lines.push([both, fs * 0.9, false]); else lines.push([fp, fs * 0.9, false], [dp, fs * 0.9, false]); }
+        else if (fp || dp) lines.push([fp || dp, fs * 0.9, false]);
+      }
+    }
     const textH = lines.length * lh + fs * 0.8;
     let mh = 0; const mw = cw - tw - 18;
     const ims = imgs.map(im => { const h = Math.min(fs * 13, mw * im.h / im.w); mh += h + 4; return {im, h, w: h * im.w / im.h}; });
