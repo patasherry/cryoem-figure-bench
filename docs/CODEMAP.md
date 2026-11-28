@@ -15,16 +15,16 @@
 | 177–189 | `parsing: MRC header` | `mrcHeader`: grid size, mode and pixel size (cell length / sampling) |
 | 190–240 | `parsing: FSC` | `parseFscText` (GUI `[txt]`), `parseFscXml` (EMDB XML), `defaultCurve`, `fscCross` (0.143 crossing), `fscScale`, `fscResolution` |
 | 241–298 | `parsing: PDB / mmCIF` | `parsePdb` and `parseCif`: model id, polymer chains, residue and non-H atom counts, ligands, mean B-factor and `CC_mask` |
-| 299–383 | `loading` | `loadFiles`: sorts dropped files by type and attaches them to jobs (or standalone cards without `job.json`); `afterLoad` |
-| 384–437 | `job graph` | `STAGES` (job type to stage), `stageOf`, `defaultFinal`, `pathTo` (final job and ancestors), `inflow` / `outflow` (counts on arrows), `PARAMS` (key parameters shown) |
-| 438–442 | `figure: shared bits` | Text measuring, clipping and the `<text>` helper |
-| 443–468 | `figure: FSC panel` | `fscPanel`: FSC curves, 0.143 line and the resolution label |
-| 469–538 | `figure: workflow` | `buildFigure`: one card per job on the path, arrows with counts and percent kept, images, FSC, model-fit card, footnote |
-| 539–586 | `UI` | Side panel: warnings, job list and details, FSC controls, image assignment, `render` |
-| 587–596 | `export` | Save SVG and PNG (300/600/1200 dpi) |
-| 597–608 | `projects` | Project JSON (`app`, `schemaVersion`), `openProject` |
-| 609–623 | `example data` | The synthetic example set (same as `tests/data/synth`) |
-| 624–687 | `events` | Buttons, inputs, drag and drop of files and folders |
+| 299–389 | `loading` | `loadFiles`: sorts dropped files by type and attaches them to jobs (or standalone cards without `job.json`); `afterLoad` |
+| 390–443 | `job graph` | `STAGES` (job type to stage), `stageOf`, `defaultFinal`, `pathTo` (final job and ancestors), `inflow` / `outflow` (counts on arrows), `PARAMS` (key parameters shown) |
+| 444–448 | `figure: shared bits` | Text measuring, clipping and the `<text>` helper |
+| 449–474 | `figure: FSC panel` | `fscPanel`: FSC curves, 0.143 line and the resolution label |
+| 475–544 | `figure: workflow` | `buildFigure`: one card per job on the path, arrows with counts and percent kept, images, FSC, model-fit card, footnote |
+| 545–592 | `UI` | Side panel: warnings, job list and details, FSC controls, image assignment, `render` |
+| 593–602 | `export` | Save SVG and PNG (300/600/1200 dpi) |
+| 603–614 | `projects` | Project JSON (`app`, `schemaVersion`), `openProject` |
+| 615–629 | `example data` | The synthetic example set (same as `tests/data/synth`) |
+| 630–693 | `events` | Buttons, inputs, drag and drop of files and folders |
 <!-- sections:end -->
 
 ## Where to change X

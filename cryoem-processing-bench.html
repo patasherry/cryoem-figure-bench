@@ -375,8 +375,14 @@ function afterLoad() {
     ord.forEach((j, i) => { j.parents = i ? [ord[i - 1].uid] : []; });
   }
   if (!S.finalUid || !S.jobs[S.finalUid]) S.finalUid = defaultFinal();
-  if (S.maps[''] && S.finalUid) { S.maps[S.finalUid] = S.maps['']; delete S.maps['']; }
+  Object.keys(S.maps).forEach(k => {
+    if ((!k || !S.jobs[k]) && S.finalUid) {
+      const m = S.maps[k], aj = S.jobs[S.finalUid]; S.maps[S.finalUid] = m; if (k !== S.finalUid) delete S.maps[k];
+      if (aj && (aj.auto || aj.manual)) { if (m.apix) aj.params_spec.psize_A = {value: m.apix}; if (m.box) aj.params_spec.box_size_pix = {value: m.box}; }
+    }
+  });
   S.fsc.forEach(fs => { if (!fs.job || !S.jobs[fs.job]) fs.job = S.finalUid; });
+  S.images.forEach(im => { if (im.job && im.job !== 'fit' && !S.jobs[im.job]) im.job = ''; });
   if (S.fsc.length && !S.fscUser.curve) S.fscUser.curve = defaultCurve(S.fsc[S.fsc.length - 1].cols);
   render();
 }
@@ -646,7 +652,7 @@ $('stepSave').onclick = () => { if (S.cur && S.jobs[S.cur] && (S.jobs[S.cur].man
 $('stepDel').onclick = () => {
   const u = S.cur; if (!u || !S.jobs[u] || !(S.jobs[u].manual || S.jobs[u].auto)) return;
   delete S.jobs[u]; delete S.maps[u];
-  S.fsc.forEach(f => { if (f.job === u) f.job = ''; }); S.images.forEach(im => { if (im.job === u) im.job = ''; });
+  S.fsc = S.fsc.filter(f => f.job !== u); S.images.forEach(im => { if (im.job === u) im.job = ''; });
   if (S.finalUid === u) S.finalUid = ''; S.cur = ''; afterLoad();
 };
 $('jobList').onclick = e => {
@@ -654,11 +660,11 @@ $('jobList').onclick = e => {
   S.cur = li.dataset.job; const j = S.jobs[S.cur];
   if (j && (j.manual || j.auto)) {
     $('stepBox').open = true;
-    const st = stageOf(j); if (MANUAL_STAGES.some(x => x[0] === st)) $('stepStage').value = st;
+    const st = stageOf(j), m = MANUAL_STAGES.find(x => x[0] === st); if (m) $('stepStage').value = st;
     $('stepTitle').value = j.title || '';
     const g = j.output_result_groups[0];
     $('stepCount').value = g && isFinite(g.num_items) ? String(g.num_items) : '';
-    if (g && (g.type === 'exposure' || g.type === 'particle')) $('stepUnit').value = g.type;
+    if (g && (g.type === 'exposure' || g.type === 'particle')) $('stepUnit').value = g.type; else if (m) $('stepUnit').value = m[2];
     $('stepParams').value = j.note || '';
   }
   render();

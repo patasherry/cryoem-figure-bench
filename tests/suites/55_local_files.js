@@ -136,4 +136,77 @@ suite('55_local_files', async ({check, attempt, open, H, allJobs, syn, EXP}) => 
     check('manual-roundtrip', after === before && after.includes('4,400 micrographs (91.4%)') && after.includes('C2 symmetry'), 'manual workflow roundtrip mismatch');
   });
   await o.close();
+
+  // 6. Edge cases: #stepUnit sync on auto/blank-count steps, Jxx_-prefixed files on manual steps, and #stepDel FSC cleanup
+  o = await open(); h = H(o.p);
+  await attempt('manual-unit-sync', async () => {
+    await h.loadFiles([syn('J13_map_sharp.mrc')]);
+    await o.p.click('#jobList li[data-job="J13"]', {timeout: 3000});
+    const uAuto = await o.p.$eval('#stepUnit', s => s.value);
+    await o.p.fill('#stepCount', '512004', {timeout: 3000});
+    await o.p.click('#stepSave', {timeout: 3000});
+    const tAuto = await h.cardText('J13');
+
+    await o.p.click('#clearBtn');
+    if (!(await o.p.$eval('#stepBox', d => d.open))) await o.p.click('#stepToggle', {timeout: 3000});
+    await o.p.selectOption('#stepStage', 'Import');
+    await o.p.fill('#stepTitle', 'Import movies');
+    await o.p.fill('#stepCount', '1000');
+    await o.p.click('#stepAdd');
+    await o.p.selectOption('#stepStage', 'Refinement');
+    await o.p.fill('#stepTitle', 'NU refinement');
+    await o.p.fill('#stepCount', '');
+    await o.p.click('#stepAdd');
+    await o.p.click('#jobList li[data-job="J1"]');
+    await o.p.click('#jobList li[data-job="J2"]');
+    const uBlank = await o.p.$eval('#stepUnit', s => s.value);
+    await o.p.fill('#stepCount', '50000');
+    await o.p.click('#stepSave');
+    const f2 = await h.flowText('J2');
+    check('manual-unit-sync', uAuto === 'particle' && tAuto.includes('512,004 particles') && uBlank === 'particle' && f2 === '50,000 particles', [uAuto, tAuto, uBlank, f2].join(' | '));
+  });
+  await attempt('manual-prefixed-files', async () => {
+    await o.p.click('#clearBtn');
+    if (!(await o.p.$eval('#stepBox', d => d.open))) await o.p.click('#stepToggle', {timeout: 3000});
+    await o.p.selectOption('#stepStage', 'Import');
+    await o.p.fill('#stepTitle', 'Import movies');
+    await o.p.fill('#stepCount', '4812');
+    await o.p.click('#stepAdd');
+    await o.p.selectOption('#stepStage', 'Exposure curation');
+    await o.p.fill('#stepTitle', 'Curate exposures');
+    await o.p.fill('#stepCount', '4390');
+    await o.p.click('#stepAdd');
+    await o.p.selectOption('#stepStage', 'Refinement');
+    await o.p.fill('#stepTitle', 'NU refinement');
+    await o.p.fill('#stepCount', '512004');
+    await o.p.fill('#stepParams', 'C2 symmetry');
+    await o.p.click('#stepAdd');
+
+    await h.loadFiles([syn('J13_map_sharp.mrc'), syn('J13_fsc.txt'), syn('J7_2D_classes.png')]);
+    const c = await h.cards(), t3 = await h.cardText('J3'), r = parseFloat(await h.text('#fscRes'));
+    const imgSel = await o.p.$eval('#imgList select[data-img="0"]', s => s.value);
+    const proj = JSON.parse((await h.download('#projSave')).buf.toString());
+    const ok = JSON.stringify(c) === JSON.stringify(['J1', 'J2', 'J3']) &&
+      t3.includes(EXP.fsc_apix + ' Å/px') && t3.includes('box ' + EXP.fsc_box + ' px') &&
+      t3.includes('Resolution ' + EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å') &&
+      near(r, EXP.fsc_res_A[EXP.fsc_default], 0.006) && imgSel === '' &&
+      JSON.stringify(Object.keys(proj.maps)) === JSON.stringify(['J3']) && proj.images[0].job === '';
+    check('manual-prefixed-files', ok, [c.join(','), t3, r, imgSel, Object.keys(proj.maps).join(','), proj.images[0].job].join(' | '));
+  });
+  await attempt('manual-delete-fsc', async () => {
+    await o.p.click('#jobList li[data-job="J3"]', {timeout: 3000});
+    await o.p.click('#stepDel', {timeout: 3000});
+    const cAfter3 = await h.cards(), t1 = await h.cardText('J1'), t2 = await h.cardText('J2');
+    const resAfter3 = await h.text('#fscRes'), noteAfter3 = await h.text('#fscNote');
+    await o.p.click('#jobList li[data-job="J2"]');
+    await o.p.click('#stepDel');
+    await o.p.click('#jobList li[data-job="J1"]');
+    await o.p.click('#stepDel');
+    const noteEmpty = await h.text('#fscNote');
+    const ok = JSON.stringify(cAfter3) === JSON.stringify(['J1', 'J2']) &&
+      !t1.includes('Resolution') && !t2.includes('Resolution') &&
+      resAfter3 === '–' && noteAfter3 === '' && noteEmpty === '' && !noteEmpty.includes('→ :');
+    check('manual-delete-fsc', ok, [cAfter3.join(','), t1, resAfter3, noteAfter3, noteEmpty].join(' | '));
+  });
+  await o.close();
 });
