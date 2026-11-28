@@ -632,7 +632,7 @@ $('exampleBtn').onclick = loadExample;
 $('fileIn').onchange = e => { loadFiles(e.target.files); e.target.value = ''; };
 $('dirIn').onchange = e => { loadFiles(e.target.files); e.target.value = ''; };
 $('projOpen').onchange = e => { loadFiles(e.target.files); e.target.value = ''; };
-$('clearBtn').onclick = () => { S = blank(); warn.length = 0; render(); };
+$('clearBtn').onclick = () => { S = blank(); warn.length = 0; $('stepTitle').value = $('stepCount').value = $('stepParams').value = ''; render(); };
 $('projSave').onclick = () => { if (!buildFigure()) return toast('Nothing to export yet'); download('cryoem-project-' + (S.finalUid || 'untitled') + '.json', new Blob([JSON.stringify(projectJson())], {type: 'application/json'})); };
 $('saveSvg').onclick = saveSvg; $('savePng').onclick = savePng;
 $('finalSel').onchange = e => { S.finalUid = e.target.value; render(); };
@@ -644,7 +644,7 @@ function applyStep(uid, isNew) {
   const outs = cv !== '' && isFinite(+cv) && +cv >= 0 ? [{name: ut === 'exposure' ? 'exposures' : 'particles', type: ut, num_items: Math.round(+cv), passthrough: false}] : [];
   const prev = S.jobs[uid], ps = prev ? prev.parents : (S.finalUid && S.jobs[S.finalUid] ? [S.finalUid] : []);
   S.jobs[uid] = parseJobDoc({uid, type: m[1], title, status: 'completed', parents: ps, output_result_groups: outs, params_spec: prev ? prev.params_spec : {}, manual: true, note: $('stepParams').value.trim()});
-  if (isNew) { S.finalUid = uid; $('stepTitle').value = ''; $('stepCount').value = ''; $('stepParams').value = ''; }
+  if (isNew) { S.finalUid = uid; S.cur = ''; $('stepTitle').value = ''; $('stepCount').value = ''; $('stepParams').value = ''; }
   afterLoad();
 }
 $('stepAdd').onclick = () => { const maxN = Object.values(S.jobs).reduce((a, j) => Math.max(a, j.uid_num || 0), 0); applyStep('J' + (maxN + 1), true); };
@@ -654,7 +654,7 @@ $('stepDel').onclick = () => {
   const ps = S.jobs[u].parents;
   Object.values(S.jobs).forEach(k => { if (k !== S.jobs[u] && (k.manual || k.auto) && k.parents.includes(u)) k.parents = [...new Set(k.parents.flatMap(p => p === u ? ps : [p]).filter(p => p !== k.uid))]; });
   delete S.jobs[u]; delete S.maps[u];
-  S.fsc = S.fsc.filter(f => f.job !== u); S.images.forEach(im => { if (im.job === u) im.job = ''; });
+  S.fsc = S.fsc.filter(f => f.job !== u); S.cs = S.cs.filter(c => c.job !== u); S.images.forEach(im => { if (im.job === u) im.job = ''; });
   if (S.finalUid === u) S.finalUid = ps.find(p => p !== u && S.jobs[p]) || ''; S.cur = ''; afterLoad();
 };
 $('jobList').onclick = e => {

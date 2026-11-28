@@ -265,4 +265,77 @@ suite('55_local_files', async ({check, attempt, open, H, allJobs, syn, EXP}) => 
     check('manual-hybrid-append', ok, [cardsAdd.join(','), flow17, flow18, footAdd, cardsMid.join(','), cardsDel.join(','), finDel, warnsMid.join(';'), warnsDel.join(';')].join(' | '));
   });
   await o.close();
+
+  // 8. Form selection/input hygiene on Add step & Clear, and .cs record cleanup on Delete
+  o = await open(); h = H(o.p);
+  await attempt('manual-form-and-cs-hygiene', async () => {
+    await h.loadFiles([syn('J4_000_exposures_accepted.cs')]);
+    await o.p.click('#jobList li[data-job="J4"]', {timeout: 2500});
+    await o.p.click('#stepDel', {timeout: 2500});
+
+    if (!(await o.p.$eval('#stepBox', d => d.open))) await o.p.click('#stepToggle', {timeout: 2500});
+    await o.p.selectOption('#stepStage', 'Import');
+    await o.p.fill('#stepTitle', 'Import movies');
+    await o.p.fill('#stepCount', '4812');
+    await o.p.click('#stepAdd');
+
+    await o.p.selectOption('#stepStage', 'Exposure curation');
+    await o.p.fill('#stepTitle', 'Curate exposures');
+    await o.p.fill('#stepCount', '4390');
+    await o.p.fill('#stepParams', 'ice < 1.05');
+    await o.p.click('#stepAdd');
+
+    await o.p.click('#jobList li[data-job="J2"]');
+    const armedBeforeAdd = await o.p.evaluate(() => ({
+      cur: document.querySelector('#jobList li.cur')?.dataset.job || '',
+      saveHidden: document.getElementById('stepSave').hidden,
+      saveText: document.getElementById('stepSave').textContent,
+      delHidden: document.getElementById('stepDel').hidden,
+    }));
+
+    await o.p.selectOption('#stepStage', 'CTF estimation');
+    await o.p.fill('#stepTitle', 'Patch CTF');
+    await o.p.fill('#stepCount', '4390');
+    await o.p.fill('#stepParams', '');
+    await o.p.click('#stepAdd');
+
+    const afterAdd = await o.p.evaluate(() => ({
+      cur: document.querySelector('#jobList li.cur')?.dataset.job || '',
+      saveHidden: document.getElementById('stepSave').hidden,
+      delHidden: document.getElementById('stepDel').hidden,
+      title: document.getElementById('stepTitle').value,
+      count: document.getElementById('stepCount').value,
+      params: document.getElementById('stepParams').value,
+    }));
+
+    await o.p.selectOption('#stepStage', 'Exposure curation');
+    await o.p.fill('#stepTitle', 'Second curation');
+    await o.p.fill('#stepCount', '4390');
+    await o.p.fill('#stepParams', 'astig < 500');
+    await o.p.click('#stepAdd');
+
+    await o.p.click('#jobList li[data-job="J4"]');
+    const warnsJ4 = await h.warnings();
+    const detailJ4 = await h.text('#jobDetail');
+    const proj = JSON.parse((await h.download('#projSave')).buf.toString());
+
+    await o.p.click('#clearBtn');
+    const afterClear = await o.p.evaluate(() => ({
+      cur: document.querySelector('#jobList li.cur')?.dataset.job || '',
+      saveHidden: document.getElementById('stepSave').hidden,
+      delHidden: document.getElementById('stepDel').hidden,
+      title: document.getElementById('stepTitle').value,
+      count: document.getElementById('stepCount').value,
+      params: document.getElementById('stepParams').value,
+    }));
+
+    const ok = armedBeforeAdd.cur === 'J2' && !armedBeforeAdd.saveHidden && armedBeforeAdd.saveText === 'Update J2' && !armedBeforeAdd.delHidden &&
+      afterAdd.cur === '' && afterAdd.saveHidden && afterAdd.delHidden &&
+      afterAdd.title === '' && afterAdd.count === '' && afterAdd.params === '' &&
+      warnsJ4.length === 0 && !detailJ4.includes('J4_000_exposures_accepted.cs') && proj.cs.length === 0 &&
+      afterClear.cur === '' && afterClear.saveHidden && afterClear.delHidden &&
+      afterClear.title === '' && afterClear.count === '' && afterClear.params === '' && o.errs.length === 0;
+    check('manual-form-and-cs-hygiene', ok, JSON.stringify({armedBeforeAdd, afterAdd, warnsJ4, detailJ4, csLen: proj.cs.length, afterClear}));
+  });
+  await o.close();
 });
