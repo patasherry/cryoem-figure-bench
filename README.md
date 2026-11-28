@@ -4,6 +4,14 @@ Cryo-EM Processing Bench is a single-file browser application that turns a cryoS
 
 Nothing is uploaded. Every file is read in your browser.
 
+![Cryo-EM Processing Bench interface loaded with the synthetic #example dataset](docs/interface-example.png)
+
+*Interface loaded with the built-in synthetic `#example` dataset (`J1`–`J14`, 2.64 Å at FSC = 0.143).*
+
+![Example cryo-EM processing workflow figure exported as SVG from the synthetic #example dataset](docs/example-workflow.svg)
+
+*Publication-ready workflow figure (`docs/example-workflow.svg`) exported directly from the synthetic `#example` dataset.*
+
 ## How to use
 
 Double-click `cryoem-processing-bench.html` to open it in a web browser (Chrome or Edge recommended). Click **Load example data** to see a synthetic project, or add `#example` to the address.
