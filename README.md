@@ -53,7 +53,7 @@ Figure settings are kept in your browser (`localStorage`, key `cfb-opt`). Projec
 
 ## Repository layout
 
-- `cryoem-processing-bench.html`: the application.
+- `cryoem-processing-bench.html`: the application (standalone download on the [Releases](https://github.com/patasherry/cryoem-figure-bench/releases) page).
 - `docs/DESIGN.md`: the plan. `docs/ROADMAP.md`: milestones and job cards. `docs/GOALS.md`: priorities.
 - `AGENTS.md` / `CLAUDE.md`: rules for coding agents.
 - `tests/`: browser test suite and the synthetic data generator.
