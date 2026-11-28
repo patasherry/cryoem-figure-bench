@@ -63,7 +63,7 @@ aside h2:first-child{margin-top:0}
 <main>
 <aside id="side">
   <h2>Data</h2>
-  <div id="drop">Drop cryoSPARC job folders, <code>job.json</code>, <code>.cs</code>, <code>.mrc</code>, FSC <code>.txt</code>/<code>.xml</code> and images here</div>
+  <div id="drop">Drop local <code>.mrc</code>, <code>.pdb</code>/<code>.cif</code>, FSC <code>.txt</code>/<code>.xml</code>, images, <code>.cs</code> or cryoSPARC <code>job.json</code> folders here</div>
   <ul id="warnings"></ul>
   <h2>Jobs</h2>
   <div class="row"><label for="finalSel">Final job</label><select id="finalSel"></select></div>
@@ -81,6 +81,7 @@ aside h2:first-child{margin-top:0}
   <div class="row"><label for="fitModel">Model / PDB</label><input id="fitModel" type="text" size="10"></div>
   <div class="row"><label for="fitCC">Map-model CC</label><input id="fitCC" type="number" step="0.01" min="-1" max="1"></div>
   <div class="row"><label for="fitNote">Note</label><input id="fitNote" type="text" size="18"></div>
+  <div class="hint" id="pdbNote"></div>
   <h2>Figure</h2>
   <div class="row"><label for="o-widthMM">Width</label><select id="o-widthMM"><option value="89">Single column (89 mm)</option><option value="183">Double column (183 mm)</option></select></div>
   <div class="row"><label for="o-fs">Font size (pt)</label><input id="o-fs" type="number" min="5" max="14" step="0.5"></div>
@@ -124,11 +125,11 @@ const saveOpt = () => { try { localStorage.setItem(OPT_KEY, JSON.stringify(opt))
 
 /* ---------- state ---------- */
 /* S holds everything a project file saves. jobs: uid -> trimmed job document. */
-const blank = () => ({jobs: {}, cs: [], maps: {}, fsc: [], images: [], fit: {model: '', cc: '', note: ''}, finalUid: '', fscUser: {box: '', apix: '', curve: ''}, cur: ''});
+const blank = () => ({jobs: {}, cs: [], maps: {}, fsc: [], images: [], pdb: null, fit: {model: '', cc: '', note: ''}, finalUid: '', fscUser: {box: '', apix: '', curve: ''}, cur: ''});
 let S = blank();
 
 /* ---------- parsing: job.json ---------- */
-const JOB_KEEP = ['project_uid', 'uid', 'uid_num', 'type', 'title', 'status', 'created_at', 'parents', 'children', 'input_slot_groups', 'output_result_groups', 'params_spec', 'version'];
+const JOB_KEEP = ['project_uid', 'uid', 'uid_num', 'type', 'title', 'status', 'created_at', 'parents', 'children', 'input_slot_groups', 'output_result_groups', 'params_spec', 'version', 'auto', 'autoSlot'];
 /* Returns a trimmed job document, or null when the JSON is not a cryoSPARC job document. Tolerates job_type for type. */
 function parseJobDoc(obj) {
   if (!obj || typeof obj !== 'object') return null;
@@ -228,10 +229,94 @@ function fscResolution(fs, curve) {
 }
 const fscFreq = (fs, i) => { if (fs.xKind === 'freq') return fs.x[i]; const sc = fscScale(fs); return sc.box > 0 && sc.apix > 0 ? fs.x[i] / (sc.box * sc.apix) : null; };
 
+/* ---------- parsing: PDB / mmCIF ---------- */
+const WATER_RES = /^(HOH|WAT|DOD|H2O)$/i, BAD_ID = /^(XXXX|0000|\.|\?)$/i;
+const modelStem = name => (name || 'model').replace(/^.*[\/\\]/, '').replace(/\.(pdb|ent|mmcif|cif)$/i, '');
+function parsePdb(txt, name) {
+  let id = '', cc = null, inMod = false, doneMod = false, atoms = 0, bSum = 0, bN = 0;
+  const chains = new Set(), res = new Set(), ligs = new Set(), seen = new Set();
+  for (const l of txt.split(/\r?\n/)) {
+    const r = l.slice(0, 6).trim();
+    if (r === 'HEADER') { const c = l.slice(62, 66).trim(); if (/^[A-Za-z0-9]{4}$/.test(c) && !BAD_ID.test(c)) id = c; }
+    else if (r === 'REMARK' && cc == null) { const m = /\bCC_MASK\s*[:=]\s*(-?\d+(?:\.\d+)?)/i.exec(l); if (m && isFinite(+m[1])) cc = +m[1]; }
+    else if (r === 'MODEL') { if (doneMod) break; inMod = true; }
+    else if (r === 'ENDMDL') { if (inMod) { doneMod = true; break; } }
+    else if (r === 'ATOM' || r === 'HETATM') {
+      const rn = l.slice(17, 20).trim(); if (!rn || WATER_RES.test(rn)) continue;
+      const ch = l.slice(21, 22).trim() || '_', rk = ch + ':' + l.slice(22, 27).trim(), an = l.slice(12, 16).trim();
+      const ak = r + ':' + rk + ':' + an; if (seen.has(ak)) continue; seen.add(ak);
+      const el = l.slice(76, 78).trim() || an.replace(/^\d+/, '').slice(0, l[12] === ' ' ? 1 : 2).trim();
+      if (/^[HD]$/i.test(el)) continue;
+      if (r === 'ATOM') { chains.add(ch); res.add(rk); } else ligs.add(rn);
+      atoms++; const b = parseFloat(l.slice(60, 66)); if (isFinite(b) && b > 0) { bSum += b; bN++; }
+    }
+  }
+  return atoms ? {name, id: id || modelStem(name), chains: [...chains], residues: res.size, atoms, ligands: [...ligs], meanB: bN ? +(bSum / bN).toFixed(1) : null, cc} : null;
+}
+function parseCif(txt, name) {
+  let id = '', cc = null, atoms = 0, bSum = 0, bN = 0, mod0 = null;
+  const chains = new Set(), res = new Set(), ligs = new Set(), seen = new Set();
+  const em = /^_entry\.id\s+['"]?(\S+?)['"]?\s*$/m.exec(txt); if (em && !BAD_ID.test(em[1])) id = em[1];
+  const cm = /(?:_em_3d_fitting_list\.correlation_coeff_mask_to_data|\bCC_MASK)(?:\s*[:=]\s*|\s+)(-?\d+(?:\.\d+)?)/i.exec(txt); if (cm && isFinite(+cm[1])) cc = +cm[1];
+  const tok = l => { const o = [], re = /'([^']*)'|"([^"]*)"|(\S+)/g; let m; while ((m = re.exec(l))) o.push(m[1] ?? m[2] ?? m[3]); return o; };
+  const ls = txt.split(/\r?\n/);
+  for (let i = 0; i < ls.length; i++) {
+    if (ls[i].trim() !== 'loop_') continue;
+    const cols = []; let j = i + 1;
+    while (j < ls.length && /^_atom_site\./.test(ls[j].trim())) { cols.push(ls[j].trim().slice(11)); j++; }
+    if (!cols.length) continue;
+    const idx = (...ks) => { for (const k of ks) { const p = cols.indexOf(k); if (p >= 0) return p; } return -1; };
+    const iG = idx('group_PDB'), iE = idx('type_symbol'), iA = idx('label_atom_id', 'auth_atom_id'), iC = idx('auth_comp_id', 'label_comp_id'),
+      iCh = idx('auth_asym_id', 'label_asym_id'), iS = idx('auth_seq_id', 'label_seq_id'), iI = idx('pdbx_PDB_ins_code'), iB = idx('B_iso_or_equiv'), iM = idx('pdbx_PDB_model_num');
+    for (; j < ls.length; j++) {
+      const s = ls[j].trim(); if (!s) continue; if (s === '#' || s === 'loop_' || s[0] === '_') break;
+      const t = tok(s); if (t.length < cols.length) continue;
+      if (iM >= 0) { if (mod0 == null) mod0 = t[iM]; else if (t[iM] !== mod0) continue; }
+      const r = iG >= 0 ? t[iG] : 'ATOM'; if (r !== 'ATOM' && r !== 'HETATM') continue;
+      const rn = iC >= 0 ? t[iC] : ''; if (!rn || WATER_RES.test(rn)) continue;
+      const ch = (iCh >= 0 && t[iCh] !== '.' && t[iCh] !== '?' ? t[iCh] : '') || '_';
+      const ins = iI >= 0 && t[iI] !== '.' && t[iI] !== '?' ? t[iI] : '';
+      const rk = ch + ':' + (iS >= 0 ? t[iS] : '') + ins, an = iA >= 0 ? t[iA] : '';
+      const ak = r + ':' + rk + ':' + an; if (seen.has(ak)) continue; seen.add(ak);
+      const el = iE >= 0 ? t[iE] : an.slice(0, 1); if (/^[HD]$/i.test(el)) continue;
+      if (r === 'ATOM') { chains.add(ch); res.add(rk); } else ligs.add(rn);
+      atoms++; const b = iB >= 0 ? parseFloat(t[iB]) : NaN; if (isFinite(b) && b > 0) { bSum += b; bN++; }
+    }
+    i = j - 1; break;
+  }
+  return atoms ? {name, id: id || modelStem(name), chains: [...chains], residues: res.size, atoms, ligands: [...ligs], meanB: bN ? +(bSum / bN).toFixed(1) : null, cc} : null;
+}
+
 /* ---------- loading ---------- */
 const warn = [];
+const hasRealJobs = () => Object.values(S.jobs).some(j => !j.auto);
+function autoGuess(kind, fn) {
+  if (kind === 'mrc' && /class_averages|2d/i.test(fn)) return ['class_2D', '2D Classification', 'class2d'];
+  if (kind === 'mrc' || kind === 'fsc') return ['nonuniform_refine_new', 'Refinement', 'refine'];
+  if (kind === 'cs') return /exposure|micrograph|movie/i.test(fn) ? ['curate_exposures', 'Exposure Curation', 'curate'] : ['select_2D', 'Particle Subset', 'particles'];
+  if (/2d|class/i.test(fn)) return ['class_2D', '2D Classification', 'class2d'];
+  if (/abinit/i.test(fn)) return ['homo_abinit', 'Ab-Initio Reconstruction', 'abinit'];
+  if (/hetero|3d/i.test(fn)) return ['hetero_refine', '3D Classification', 'class3d'];
+  if (/ctf/i.test(fn)) return ['patch_ctf_estimation', 'CTF Estimation', 'ctf'];
+  if (/motion|micrograph/i.test(fn)) return ['patch_motion_correction', 'Motion Correction', 'motion'];
+  return ['nonuniform_refine_new', 'Refinement', 'refine'];
+}
+function ensureAuto(pref, kind, fn) {
+  const [type, title, slot] = autoGuess(kind, fn);
+  if (pref) {
+    if (!S.jobs[pref]) { S.jobs[pref] = parseJobDoc({uid: pref, type, title, status: 'completed', auto: true, autoSlot: slot}); S.finalUid = ''; }
+    else if (S.jobs[pref].auto && (kind === 'mrc' || kind === 'fsc') && type === 'nonuniform_refine_new') { S.jobs[pref].type = type; S.jobs[pref].title = title; }
+    return pref;
+  }
+  const ex = Object.values(S.jobs).find(j => j.auto && j.autoSlot === slot);
+  if (ex) return ex.uid;
+  let k = 1; while (S.jobs['J' + k]) k++;
+  const uid = 'J' + k;
+  S.jobs[uid] = parseJobDoc({uid, type, title, status: 'completed', auto: true, autoSlot: slot}); S.finalUid = '';
+  return uid;
+}
 async function loadFiles(list) {
-  const files = Array.from(list || []); let n = 0;
+  const files = Array.from(list || []).sort((a, b) => (/\.json$/i.test(b.name) ? 1 : 0) - (/\.json$/i.test(a.name) ? 1 : 0)); let n = 0;
   for (const f of files) {
     const name = f.webkitRelativePath || f.name, low = name.toLowerCase();
     try {
@@ -239,24 +324,35 @@ async function loadFiles(list) {
         const obj = JSON.parse(await readText(f));
         if (obj && obj.app && obj.schemaVersion) { openProject(obj); n++; continue; }
         const d = parseJobDoc(obj);
-        if (d) { if (S.jobs[d.uid]) warn.push(d.uid + ' was loaded twice; the later file was kept.'); S.jobs[d.uid] = d; n++; }
+        if (d) { if (S.jobs[d.uid] && !S.jobs[d.uid].auto) warn.push(d.uid + ' was loaded twice; the later file was kept.'); S.jobs[d.uid] = d; n++; }
       } else if (/\.cs$|\.npy$/.test(low)) {
         const rows = npyRows(await readBuf(f, 131072));
         if (rows == null) { warn.push(f.name + ' is not a NumPy (.cs) file.'); continue; }
-        S.cs = S.cs.filter(c => c.name !== f.name); S.cs.push({name: f.name, job: jobPrefix(name), rows}); n++;
+        const pref = jobPrefix(name), job = !hasRealJobs() ? ensureAuto(pref, 'cs', f.name) : pref;
+        S.cs = S.cs.filter(c => c.name !== f.name); S.cs.push({name: f.name, job, rows}); n++;
       } else if (/\.mrcs?$|\.map$/.test(low)) {
         const h = mrcHeader(await readBuf(f, 1024));
         if (!h) { warn.push(f.name + ' has no readable MRC header.'); continue; }
-        const job = jobPrefix(name) || S.finalUid || '';
-        if (job) S.maps[job] = Object.assign({name: f.name}, h); n++;
+        const pref = jobPrefix(name), job = !hasRealJobs() ? ensureAuto(pref, 'mrc', f.name) : (pref || S.finalUid || '');
+        S.maps[job] = Object.assign({name: f.name}, h);
+        const aj = S.jobs[job]; if (aj && aj.auto) { if (h.apix) aj.params_spec.psize_A = {value: h.apix}; if (h.box) aj.params_spec.box_size_pix = {value: h.box}; }
+        n++;
+      } else if (/\.(pdb|ent|mmcif|cif)$/.test(low)) {
+        const txt = await readText(f), pdb = /\.m?m?cif$/.test(low) ? parseCif(txt, f.name) : parsePdb(txt, f.name);
+        if (!pdb) { warn.push(f.name + ' has no readable atomic coordinates.'); continue; }
+        const prev = S.pdb; S.pdb = pdb;
+        if (!S.fit.model || (prev && S.fit.model === prev.id)) S.fit.model = pdb.id;
+        if ((S.fit.cc === '' || (prev && prev.cc != null && S.fit.cc === String(prev.cc))) && pdb.cc != null) S.fit.cc = String(pdb.cc);
+        n++;
       } else if (/\.xml$/.test(low) || /\.txt$|\.csv$|\.tsv$|\.dat$/.test(low)) {
         const txt = await readText(f), fs = /\.xml$/.test(low) ? parseFscXml(txt) : parseFscText(txt);
         if (!fs) { warn.push(f.name + ' was not read as an FSC curve.'); continue; }
-        fs.name = f.name; fs.job = jobPrefix(name) || '';
+        const pref = jobPrefix(name); fs.name = f.name; fs.job = !hasRealJobs() ? ensureAuto(pref, 'fsc', f.name) : (pref || '');
         S.fsc = S.fsc.filter(x => x.name !== f.name); S.fsc.push(fs); n++;
       } else if (/\.(png|jpe?g|gif|webp)$/.test(low)) {
         const url = await readURL(f), sz = await imgSize(url);
-        const job = jobPrefix(name) || (/chimera|fit|model/i.test(f.name) ? 'fit' : '');
+        const pref = jobPrefix(name), isFit = !pref && /chimera|fit|model/i.test(f.name);
+        const job = isFit ? 'fit' : (!hasRealJobs() ? ensureAuto(pref, 'img', f.name) : (pref || ''));
         S.images = S.images.filter(x => x.name !== f.name); S.images.push({name: f.name, job, url, w: sz.w, h: sz.h}); n++;
       }
     } catch (e) { warn.push(f.name + ': ' + (e && e.message || e)); }
@@ -264,7 +360,13 @@ async function loadFiles(list) {
   afterLoad(); if (n) toast('Read ' + n + ' file' + (n === 1 ? '' : 's'));
 }
 function afterLoad() {
+  const js = Object.values(S.jobs);
+  if (js.length && js.every(j => j.auto)) {
+    const ord = js.slice().sort((a, b) => a.uid_num - b.uid_num);
+    ord.forEach((j, i) => { j.parents = i ? [ord[i - 1].uid] : []; });
+  }
   if (!S.finalUid || !S.jobs[S.finalUid]) S.finalUid = defaultFinal();
+  if (S.maps[''] && S.finalUid) { S.maps[S.finalUid] = S.maps['']; delete S.maps['']; }
   S.fsc.forEach(fs => { if (!fs.job || !S.jobs[fs.job]) fs.job = S.finalUid; });
   if (S.fsc.length && !S.fscUser.curve) S.fscUser.curve = defaultCurve(S.fsc[S.fsc.length - 1].cols);
   render();
@@ -355,11 +457,11 @@ function fscPanel(fs, x0, y0, w, h) {
 /* One card per job on the path to the final job, oldest first, joined by arrows that carry the count that flowed in. */
 function buildFigure() {
   const fs = opt.fs, W = opt.widthMM * PT_PER_MM, pad = 4, gap = fs * 3.2;
-  if (!S.finalUid) return null;
-  const P = pathTo(S.finalUid), onPath = new Set(P.jobs);
+  const fit = S.images.filter(im => im.job === 'fit'), hasFit = !!(fit.length || S.fit.cc !== '' || S.fit.model || S.pdb);
+  if (!S.finalUid && !hasFit) return null;
+  const P = S.finalUid ? pathTo(S.finalUid) : {jobs: [], missing: []}, onPath = new Set(P.jobs);
   let list = P.jobs.slice();
   if (opt.showSide) list = Object.keys(S.jobs).sort((a, b) => uidNum(a) - uidNum(b));
-  const fit = S.images.filter(im => im.job === 'fit'), hasFit = fit.length || S.fit.cc !== '' || S.fit.model;
   let y = pad, s = '', prevN = {};
   const cw = W - 2 * pad, lh = fs * 1.35;
   const card = (uid, idx) => {
@@ -396,22 +498,28 @@ function buildFigure() {
   };
   list.forEach(card);
   if (hasFit) {
-    const ims = fit.map(im => { const h = Math.min(fs * 16, cw * 0.45 * im.h / im.w); return {im, h, w: h * im.w / im.h}; });
+    const ims = fit.map(im => { const h = Math.min(fs * 16, cw * 0.45 * im.h / im.w); return {im, h, w: h * im.w / im.h}; }), ftw = fit.length ? cw * 0.5 : cw - 16;
     const lines = [['Model fit', fs * 1.05, true]];
     if (S.fit.model) lines.push(['Model: ' + S.fit.model, fs, false]);
+    if (S.pdb) {
+      const ch = S.pdb.chains, cs = ch.length + ' chain' + (ch.length === 1 ? '' : 's') + (ch.length && ch.length <= 6 ? ' (' + ch.join(', ') + ')' : '');
+      lines.push([cs + ' · ' + fmtN(S.pdb.residues) + ' residues · ' + fmtN(S.pdb.atoms) + ' non-H atoms', fs * 0.9, false]);
+      const ex = [S.pdb.ligands.length ? 'Ligands: ' + S.pdb.ligands.slice(0, 5).join(', ') : '', S.pdb.meanB != null ? 'mean B ' + S.pdb.meanB.toFixed(1) + ' Å²' : ''].filter(Boolean).join(' · ');
+      if (ex) lines.push([ex, fs * 0.9, false]);
+    }
     if (S.fit.cc !== '' && isFinite(+S.fit.cc)) lines.push(['Map-model CC ' + (+S.fit.cc).toFixed(2), fs, false]);
     if (S.fit.note) lines.push([S.fit.note, fs * 0.9, false]);
     const h = Math.max(lines.length * lh + fs * 0.8, ims.reduce((a, o) => a + o.h + 4, 0) + 8), ax = pad + 18;
-    s += '<line x1="' + ax + '" x2="' + ax + '" y1="' + (y - gap + 2).toFixed(2) + '" y2="' + (y - 6).toFixed(2) + '" stroke="#000" stroke-width="0.75"/><path d="M' + (ax - 3) + ' ' + (y - 7).toFixed(2) + 'L' + ax + ' ' + (y - 2).toFixed(2) + 'L' + (ax + 3) + ' ' + (y - 7).toFixed(2) + 'Z"/>';
+    if (list.length) s += '<line x1="' + ax + '" x2="' + ax + '" y1="' + (y - gap + 2).toFixed(2) + '" y2="' + (y - 6).toFixed(2) + '" stroke="#000" stroke-width="0.75"/><path d="M' + (ax - 3) + ' ' + (y - 7).toFixed(2) + 'L' + ax + ' ' + (y - 2).toFixed(2) + 'L' + (ax + 3) + ' ' + (y - 7).toFixed(2) + 'Z"/>';
     s += '<g class="card" data-job="fit"><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="' + cw + '" height="' + h.toFixed(2) + '" rx="4" fill="#fff" stroke="#000" stroke-width="0.5"/><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="5" height="' + h.toFixed(2) + '" fill="' + STAGE_COL['Model fit'] + '"/>';
-    let ty = y + fs * 0.6; lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, cw * 0.5, b), z, b ? ' font-weight="bold"' : ''); });
+    let ty = y + fs * 0.6; lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, ftw, b), z, b ? ' font-weight="bold"' : ''); });
     let my = y + 4; ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + (pad + cw * 0.55).toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
     s += '</g>'; y += h + gap;
   }
   const hidden = Object.keys(S.jobs).length - P.jobs.length;
   let H = y - gap + pad;
   if (!opt.showSide && hidden > 0) { H += fs * 1.6; s += T(pad, H - pad, hidden + ' other job' + (hidden === 1 ? '' : 's') + ' not on the path to ' + S.finalUid + ' not shown.', fs * 0.85, ' fill="#666" class="footnote"'); }
-  return {svg: '<svg xmlns="http://www.w3.org/2000/svg" width="' + W.toFixed(2) + 'pt" height="' + H.toFixed(2) + 'pt" viewBox="0 0 ' + W.toFixed(2) + ' ' + H.toFixed(2) + '" font-family="' + opt.font + '" fill="#000"><rect width="100%" height="100%" fill="#fff"/>' + s + '</svg>', W, H, P};
+  return {svg: '<svg xmlns="http://www.w3.org/2000/svg" width="' + W.toFixed(2) + 'pt" height="' + H.toFixed(2) + 'pt" viewBox="0 0 ' + W.toFixed(2) + ' ' + H.toFixed(2) + '" font-family="' + esc(opt.font) + '" fill="#000"><rect width="100%" height="100%" fill="#fff"/>' + s + '</svg>', W, H, P};
 }
 
 /* ---------- UI ---------- */
@@ -451,13 +559,14 @@ function renderImages() {
   S.images.forEach((im, i) => { const sel = $('imgList').querySelector('select[data-img="' + i + '"]'); if (sel) sel.value = im.job; });
 }
 function render() {
-  const fig = Object.keys(S.jobs).length ? buildFigure() : null;
+  const fig = buildFigure();
   renderWarnings(fig && fig.P); renderJobs(fig && fig.P); renderFsc(); renderImages();
   $('fitModel').value = S.fit.model; $('fitCC').value = S.fit.cc; $('fitNote').value = S.fit.note;
+  $('pdbNote').textContent = S.pdb ? S.pdb.name + ' · ' + S.pdb.chains.length + ' chain' + (S.pdb.chains.length === 1 ? '' : 's') + ', ' + fmtN(S.pdb.residues) + ' residues, ' + fmtN(S.pdb.atoms) + ' non-H atoms' : '';
   $('o-widthMM').value = String(opt.widthMM); $('o-fs').value = opt.fs; $('o-showSide').checked = opt.showSide; $('o-showParams').checked = opt.showParams; $('o-dpi').value = String(opt.dpi);
-  if (!fig) { $('paper').innerHTML = '<div id="empty">Load a cryoSPARC project (or the example data) to draw the processing workflow.</div>'; $('figNote').textContent = ''; return; }
+  if (!fig) { $('paper').innerHTML = '<div id="empty">Load local files (.mrc, .pdb/.cif, FSC, images), a cryoSPARC project, or the example data to draw the workflow.</div>'; $('figNote').textContent = ''; return; }
   $('paper').innerHTML = fig.svg;
-  $('figNote').textContent = fig.P.jobs.length + ' jobs on the path to ' + S.finalUid + ' · ' + opt.widthMM + ' mm wide';
+  $('figNote').textContent = (S.finalUid ? fig.P.jobs.length + ' jobs on the path to ' + S.finalUid : 'Model fit') + ' · ' + opt.widthMM + ' mm wide';
 }
 
 /* ---------- export ---------- */
@@ -472,10 +581,12 @@ function savePng() {
 }
 /* ---------- projects ---------- */
 const APP = 'Cryo-EM Processing Bench', SCHEMA = 1;
-function projectJson() { return {app: APP, schemaVersion: SCHEMA, savedAt: new Date().toISOString(), opt: Object.assign({}, opt), jobs: S.jobs, cs: S.cs, maps: S.maps, fsc: S.fsc, images: S.images, fit: S.fit, finalUid: S.finalUid, fscUser: S.fscUser}; }
+function projectJson() { return {app: APP, schemaVersion: SCHEMA, savedAt: new Date().toISOString(), opt: Object.assign({}, opt), jobs: S.jobs, cs: S.cs, maps: S.maps, fsc: S.fsc, images: S.images, pdb: S.pdb, fit: S.fit, finalUid: S.finalUid, fscUser: S.fscUser}; }
 function openProject(o) {
   if (!o || o.app !== APP) { warn.push('This .json is not a ' + APP + ' project.'); return; }
-  const n = blank(); ['cs', 'maps', 'fsc', 'images', 'fit', 'finalUid', 'fscUser'].forEach(k => { if (o[k] !== undefined) n[k] = o[k]; });
+  const n = blank(); ['cs', 'maps', 'fsc', 'images', 'pdb', 'finalUid'].forEach(k => { if (o[k] !== undefined) n[k] = o[k]; });
+  if (o.fit) n.fit = Object.assign(n.fit, o.fit);
+  if (o.fscUser) n.fscUser = Object.assign(n.fscUser, o.fscUser);
   Object.values(o.jobs || {}).forEach(d => { const j = parseJobDoc(d); if (j) n.jobs[j.uid] = j; });
   S = n; if (o.opt) { opt = Object.assign({}, DEF, o.opt); saveOpt(); }
 }
@@ -501,7 +612,7 @@ $('fileIn').onchange = e => { loadFiles(e.target.files); e.target.value = ''; };
 $('dirIn').onchange = e => { loadFiles(e.target.files); e.target.value = ''; };
 $('projOpen').onchange = e => { loadFiles(e.target.files); e.target.value = ''; };
 $('clearBtn').onclick = () => { S = blank(); warn.length = 0; render(); };
-$('projSave').onclick = () => { if (!Object.keys(S.jobs).length) return toast('Nothing to export yet'); download('cryoem-project-' + (S.finalUid || 'untitled') + '.json', new Blob([JSON.stringify(projectJson())], {type: 'application/json'})); };
+$('projSave').onclick = () => { if (!buildFigure()) return toast('Nothing to export yet'); download('cryoem-project-' + (S.finalUid || 'untitled') + '.json', new Blob([JSON.stringify(projectJson())], {type: 'application/json'})); };
 $('saveSvg').onclick = saveSvg; $('savePng').onclick = savePng;
 $('finalSel').onchange = e => { S.finalUid = e.target.value; render(); };
 $('jobList').onclick = e => { const li = e.target.closest('li[data-job]'); if (li) { S.cur = li.dataset.job; render(); } };

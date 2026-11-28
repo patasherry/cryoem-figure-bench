@@ -78,6 +78,29 @@ Waits for: O-3
 
 **Rules.** New reported numbers: Patrick's OK on the field names and statistics first. Read only the columns needed.
 
+### C-23: Upload local PDB/mmCIF, MRC, FSC and image files without job.json
+Labels: from-patrick, m1-data, for-antigravity, needs-owner, owner-approved
+
+**Change.** Support uploading `.pdb` and `.cif`/`.mmcif` atomic model files (parsing entry/model ID, polymer chains, residue count, non-H atom count, ligands, mean B-factor in Å², and header map-model CC onto the **Model fit** card and sidebar), and allow drawing and exporting a figure from standalone local files (`.mrc`/`.map`, FSC `.txt`/`.xml`, `.pdb`/`.cif`, images) without requiring any `job.json` files from a cryoSPARC server.
+
+**Check.** New suite `55_local_files`: loading standalone `J13_map_sharp.mrc`, `J13_fsc.txt`, `J7_2D_classes.png` and `model_fit.pdb` without `job.json` draws the 2D classification, Refinement and Model fit cards and round-trips through project JSON; loading `model_fit.cif` alone draws the Model fit card with the exact model statistics in `expected.json`.
+
+**Where.** New section `parsing: PDB / mmCIF`, `loading`, `figure: workflow`, `UI`, `projects`.
+
+**Rules.** Existing `job.json` workflows and all reported numbers from `job.json`/FSC/MRC headers do not change. Backward compatibility with `schemaVersion: 1` project files is preserved.
+
+### C-24: Manual workflow step builder (+ Add step) without job.json
+Labels: from-patrick, m1-data, for-antigravity
+Waits for: C-23
+
+**Change.** Add an **+ Add step** form in the **Jobs** panel so users without cryoSPARC `job.json` files can add, edit and delete manual workflow steps (stage, title, particle or micrograph output count, key parameter note), chained in order with counts and percent kept on the arrows and saved in project JSON.
+
+**Check.** `55_local_files`: adding three manual steps via the UI draws three cards with percent kept on the arrow, attaches an uploaded `.mrc` + FSC and `.pdb` to the workflow, and survives a project JSON round trip.
+
+**Where.** `UI` (`renderJobs`), `events`, `projects`.
+
+**Rules.** `job.json` counts and behavior do not change. `schemaVersion: 1` project files continue to load.
+
 ## M2. The figure needs no hand fixing
 
 ### C-06: Geometry helpers for the tests
