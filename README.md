@@ -60,3 +60,9 @@ Figure settings are kept in your browser (`localStorage`, key `cfb-opt`). Projec
 - `.github/`: issue forms, pull request template and workflows.
 
 **Your data stays private.** This repository is public. Never commit cryoSPARC files, maps or images from your projects. The test suite uses only synthetic files made by `tests/data/gen_synth.py`.
+
+## How to cite
+
+If you use Cryo-EM Processing Bench to make figures for a publication, please cite it using [`CITATION.cff`](CITATION.cff) (GitHub shows a **Cite this repository** button for it) and name the version (`v0.1.0`) or commit of the copy you used:
+
+> patasherry (2026). *Cryo-EM Processing Bench* (v0.1.0) [Computer software]. https://github.com/patasherry/cryoem-figure-bench

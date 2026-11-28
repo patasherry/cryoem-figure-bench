@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use Cryo-EM Processing Bench to make figures for a publication, please cite it as below, with the version or commit of the copy you used."
+title: "Cryo-EM Processing Bench"
+abstract: "A single-file browser application that turns a cryoSPARC project into a publication-quality figure of the processing workflow."
+type: software
+authors:
+  - name: "patasherry"
+repository-code: "https://github.com/patasherry/cryoem-figure-bench"
+url: "https://patasherry.github.io/cryoem-figure-bench/"
+license: MIT
+version: "0.1.0"
+keywords:
+  - cryo-EM
+  - cryoSPARC
+  - structural biology
+  - bioinformatics
+  - scientific figures
