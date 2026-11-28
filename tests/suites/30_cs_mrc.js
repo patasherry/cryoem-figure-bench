@@ -1,5 +1,15 @@
 // .cs row counts (NumPy header) and the MRC header: counts are cross-checked against the job document, never silently used.
+const fs = require('fs');
 const {suite} = require('../lib/harness');
+
+function npyBuf(rows) {
+  const d = "{'descr': [('uid', '<u8')], 'fortran_order': False, 'shape': (" + rows + ",), }";
+  const hl = 118, pad = d.padEnd(hl - 1, ' ') + '\n', b = Buffer.alloc(10 + hl);
+  b[0] = 0x93; b.write('NUMPY', 1, 'ascii'); b[6] = 1; b[7] = 0; b.writeUInt16LE(hl, 8); b.write(pad, 10, 'ascii');
+  return b;
+}
+const csPayload = (name, rows) => ({name, mimeType: 'application/octet-stream', buffer: npyBuf(rows)});
+
 suite('30_cs_mrc', async ({check, attempt, open, H, allJobs, syn, EXP}) => {
   const {p, close} = await open(); const h = H(p);
   await h.loadFiles(allJobs().concat([syn('J4_exposures_accepted.cs'), syn('J4_000_exposures_accepted.cs'), syn('J13_map_sharp.mrc'), syn('J13_fsc.txt')]));
@@ -11,4 +21,59 @@ suite('30_cs_mrc', async ({check, attempt, open, H, allJobs, syn, EXP}) => {
   await attempt('not-npy', async () => { await h.loadFiles([syn('J13_fsc.txt')].map(f => f)); await p.setInputFiles('#fileIn', {name: 'J2_fake.cs', mimeType: 'application/octet-stream', buffer: Buffer.from('not numpy at all')}); await p.waitForTimeout(200);
     const w = await h.warnings(); check('not-npy', w.some(t => t.startsWith('J2_fake.cs is not a NumPy')), w.join(' / ')); });
   await close();
+
+  const o = await open(), h2 = H(o.p), j8Sel = EXP.edge_counts['J8>J9'], j7All = EXP.edge_counts['J6>J7'];
+  await h2.loadFiles(allJobs());
+  await h2.loadFiles([csPayload('J8_002_particles_selected.cs', j8Sel)]);
+  await attempt('cs-versioned-match', async () => {
+    await o.p.click('#jobList li[data-job="J8"]');
+    const det = await h2.text('#jobDetail'), w = await h2.warnings(), fl = await h2.flowText('J9');
+    check('cs-versioned-match', det.includes('J8_002_particles_selected.cs: 912,455 rows') && w.length === 0 && !!(fl && fl.startsWith('912,455 particles')), det + ' | warns=' + w.join(' / '));
+  });
+  await h2.loadFiles([csPayload('J8_002_particles_selected.cs', 800000)]);
+  await attempt('cs-versioned-mismatch', async () => {
+    const w = await h2.warnings(), fl = await h2.flowText('J9');
+    const ok = w.length === 1 && w.some(t => t.startsWith('J8_002_particles_selected.cs has 800,000 rows, but J8 reports 912,455 in particles_selected') && /version\s+002\b/i.test(t)) &&
+      !!(fl && fl.startsWith('912,455 particles (52.3%)'));
+    check('cs-versioned-mismatch', ok, w.join(' / ') + ' | flow=' + fl);
+  });
+  await attempt('cs-metafiles-and-stem', async () => {
+    await o.p.click('#clearBtn');
+    await h2.loadFiles(allJobs().filter(f => !/[\/\\]J8[\/\\]/.test(f)));
+    const j8 = JSON.parse(fs.readFileSync(syn('P1', 'J8', 'job.json'), 'utf8'));
+    j8.output_result_groups.unshift({uid: 'J8-G0', name: 'particles', title: 'Particles', type: 'particle', num_items: j7All, passthrough: true});
+    j8.output_results = [
+      {uid: 'J8-R1', group_name: 'particles_selected', name: 'blob', type: 'particle.blob', versions: [2, 5], metafiles: ['J8/J8_particles_export.cs', 'J8/J8_blob_custom.cs']},
+      {uid: 'J8-R2', group_name: 'particles_excluded', name: 'alignments2D', type: 'particle.alignments2D', metafiles: ['J8/J8_excl_a.cs', 'J8/J8_excl_b.cs', 'J8/J8_excl_c.cs']},
+    ];
+    await h2.loadFiles([
+      {name: 'J8_job.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(j8))},
+      csPayload('J8_particles_export.cs', j8Sel),
+      csPayload('J8_blob_custom.cs', 800000),
+      csPayload('J8_excl_c.cs', 700000),
+      csPayload('J8_002_particles.cs', j7All),
+    ]);
+    const w1 = await h2.warnings();
+    const proj = await h2.download('#projSave');
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'cs-meta.json', mimeType: 'application/json', buffer: proj.buf});
+    await o.p.waitForTimeout(250);
+    const w2 = await h2.warnings(), fl = await h2.flowText('J9');
+    const matchW = w => w.length === 2 &&
+      !w.some(t => t.includes('J8_particles_export.cs') || t.includes('J8_002_particles.cs')) &&
+      w.some(t => t.startsWith('J8_blob_custom.cs has 800,000 rows, but J8 reports 912,455 in particles_selected') && /version\s+005\b/i.test(t)) &&
+      w.some(t => t.startsWith('J8_excl_c.cs has 700,000 rows, but J8 reports 831,755 in particles_excluded') && /version\s+002\b/i.test(t));
+    check('cs-metafiles-and-stem', matchW(w1) && matchW(w2) && !!(fl && fl.startsWith('912,455 particles (52.3%)')), 'w1=' + w1.join(' / ') + ' | w2=' + w2.join(' / '));
+  });
+  await attempt('cs-unversioned-mismatch', async () => {
+    await o.p.click('#clearBtn');
+    await h2.loadFiles(allJobs());
+    await h2.loadFiles([csPayload('J8_particles_selected.cs', 800000)]);
+    const w = await h2.warnings(), fl = await h2.flowText('J9');
+    const ok = w.length === 1 && w.some(t => t.startsWith('J8_particles_selected.cs has 800,000 rows, but J8 reports 912,455 in particles_selected.') && !/\(version\b|version\s+\d|undefined|null/i.test(t)) &&
+      !!(fl && fl.startsWith('912,455 particles (52.3%)')) && o.errs.length === 0;
+    check('cs-unversioned-mismatch', ok, w.join(' / ') + ' | errs=' + o.errs.join(';'));
+  });
+  await o.close();
 });
+
