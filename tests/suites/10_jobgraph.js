@@ -92,5 +92,60 @@ suite('10_jobgraph', async ({check, attempt, open, H, allJobs, jobFile, EXP}) =>
     const ok = !/\b0\b|incomplete/i.test(t1) && !/\b0\b|\b31\b|\bselected\b|\bexcluded\b|templates|classes/i.test(t2);
     check('all-zero-omitted', ok, t1 + ' // ' + t2);
   });
+  await o.p.click('#clearBtn');
+  await h2.loadFiles([
+    jbuf({uid: 'J1', type: 'select_2D', title: 'Select 2D Templates', status: 'completed', parents: [], input_slot_groups: [],
+      output_result_groups: [{name: 'templates_selected', type: 'template', num_items: 12, passthrough: false}, {name: 'templates_excluded', type: 'template', num_items: 38, passthrough: false}, {name: 'templates_empty', type: 'template', num_items: 0, passthrough: false}]}),
+    jbuf({uid: 'J2', type: 'template_picker_gpu', title: 'Template Picker', status: 'completed', parents: ['J1'],
+      input_slot_groups: [{name: 'templates', type: 'template', connections: [{job_uid: 'J1', group_name: 'templates_selected', type: 'template'}]}],
+      output_result_groups: [{name: 'particles', type: 'particle', num_items: 95000, passthrough: false}, {name: 'templates_selected', type: 'template', num_items: 12, passthrough: false}]}),
+  ]);
+  await attempt('pure-templates', async () => {
+    const t1 = await h2.cardText('J1'), t2 = await h2.cardText('J2');
+    const ok = t1.includes('selected 12 ✓ · excluded 38') && !/empty|\b0\b|templates_|classes/i.test(t1) && !/templates|classes|\b12\b/i.test(t2);
+    check('pure-templates', ok, t1 + ' // ' + t2);
+  });
+  await o.p.click('#clearBtn');
+  await h2.loadFiles([
+    jbuf({uid: 'J1', type: 'hetero_refine', title: 'Malformed 1', status: 'completed', parents: [], input_slot_groups: [],
+      output_result_groups: [{name: 'particles_', type: 'particle', num_items: 109, passthrough: false}, {name: 'imported__movies_', type: 'particle', num_items: 110, passthrough: false}, {name: '___', type: 'particle', num_items: 111, passthrough: false}, {name: 'PARTICLES_CLASS_0', type: 'particle', num_items: 112, passthrough: false}]}),
+    jbuf({uid: 'J2', type: 'hetero_refine', title: 'Malformed 2', status: 'completed', parents: ['J1'],
+      input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J1', group_name: 'PARTICLES_CLASS_0', type: 'particle'}]}],
+      output_result_groups: [{name: '', type: 'particle', num_items: 113, passthrough: false}, {name: '   ', type: 'particle', num_items: 114, passthrough: false}, {name: 'particles__sub_class_12', type: 'particle', num_items: 115, passthrough: false}, {name: 'volume_map_sharp', type: 'particle', num_items: 116, passthrough: false}]}),
+    jbuf({uid: 'J3', type: 'hetero_refine', title: 'Malformed 3', status: 'completed', parents: ['J2'],
+      input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J2', group_name: 'volume_map_sharp', type: 'particle'}]}],
+      output_result_groups: [{name: '_', type: 'particle', num_items: 117, passthrough: false}, {name: null, type: 'particle', num_items: 118, passthrough: false}]}),
+  ]);
+  await attempt('malformed-group-names', async () => {
+    const t1 = await h2.cardText('J1'), t2 = await h2.cardText('J2'), t3 = await h2.cardText('J3');
+    const ok = t1.includes('particles 109 · imported movies 110 · items 111 · CLASS 0 112 ✓') &&
+      t2.includes('items 113 · items 114 · sub class 12 115 · map sharp 116 ✓') &&
+      t3.includes('items 117 · items 118') &&
+      ![t1, t2, t3].some(t => /_|·\s{2,}|\s{2,}\d/.test(t));
+    check('malformed-group-names', ok, [t1, t2, t3].join(' // '));
+  });
+  await o.p.click('#clearBtn');
+  o.errs.length = 0;
+  await h2.loadFiles([
+    jbuf({uid: 'J1', type: 'curate_exposures_v2', title: 'Curate Corrupt', status: 'completed', parents: [], input_slot_groups: [],
+      output_result_groups: [
+        null,
+        {name: 'exposures_accepted', type: 'exposure', num_items: 500, passthrough: false},
+        {name: 'exposures_rejected', type: 'exposure', num_items: 50, passthrough: false},
+        {name: 'particles_bogus', type: 'particle', num_items: -10, passthrough: false},
+        {name: 'particles_ws', type: 'particle', num_items: '   ', passthrough: false},
+        {name: 'particles_empty', type: 'particle', num_items: '', passthrough: false},
+        {name: 'particles_null', type: 'particle', num_items: null, passthrough: false},
+        {name: 'exposures_bool', type: 'exposure', num_items: true, passthrough: false},
+        {name: 'exposures_false', type: 'exposure', num_items: false, passthrough: false},
+        {name: 'exposures_zero', type: 'exposure', num_items: 0, passthrough: false},
+        {name: 'exposures_pass', type: 'exposure', num_items: 999999, passthrough: true},
+      ]}),
+  ]);
+  await attempt('corrupt-num-items', async () => {
+    const t1 = await h2.cardText('J1');
+    const ok = t1.includes('accepted 500 · rejected 50') && !/bogus|ws|bool|pass|-10|999|\b1\b|\b0\b/i.test(t1) && o.errs.length === 0;
+    check('corrupt-num-items', ok, t1 + ' // errs=' + o.errs.join(';'));
+  });
   await o.close();
 });
