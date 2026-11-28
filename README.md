@@ -8,9 +8,9 @@ Nothing is uploaded. Every file is read in your browser.
 
 Double-click `cryoem-processing-bench.html` to open it in a web browser (Chrome or Edge recommended). Click **Load example data** to see a synthetic project, or add `#example` to the address.
 
-**1. Load your files (no cryoSPARC server required)**
+**1. Load your files or add steps (no cryoSPARC server required)**
 
-Click **Add files** (or drag files onto the page) to upload local `.mrc`/`.map` volumes, `.pdb`/`.cif` atomic models, FSC `.txt`/`.xml` curves, `.cs` files and PNG/JPEG renders directly from your computer — even without `job.json` files from the server. When you do have a cryoSPARC project directory (or `Jxx` / **Export job** folders), click **Add a project folder** and the app reads every `job.json` it finds. Maps and `.cs` files are read only up to their headers, so large folders load quickly.
+Click **Add files** (or drag files onto the page) to upload local `.mrc`/`.map` volumes, `.pdb`/`.cif` atomic models, FSC `.txt`/`.xml` curves, `.cs` files and PNG/JPEG renders directly from your computer — even without `job.json` files from the server. Under **Jobs**, open **+ Add step** to enter, edit or remove manual workflow steps (stage, title, micrograph or particle count, and key parameters) with automatic percent-kept arrows. When you do have a cryoSPARC project directory (or `Jxx` / **Export job** folders), click **Add a project folder** and the app reads every `job.json` it finds; maps and `.cs` files are read only up to their headers, so large folders load quickly.
 
 **2. Choose the final job**
 

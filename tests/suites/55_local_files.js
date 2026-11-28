@@ -72,4 +72,68 @@ suite('55_local_files', async ({check, attempt, open, H, allJobs, syn, EXP}) => 
     check('with-jobgraph', JSON.stringify(c) === JSON.stringify(EXP.path.concat(['fit'])) && t.includes(P.residues + ' residues'), c.join(','));
   });
   await o.close();
+
+  // 5. Manual workflow step builder (+ Add step): build, attach local MRC+FSC+PDB, edit/delete, and round-trip without job.json
+  o = await open(); h = H(o.p);
+  await attempt('manual-steps-cards', async () => {
+    await o.p.click('#stepToggle', {timeout: 3000});
+    await o.p.selectOption('#stepStage', 'Import');
+    await o.p.fill('#stepTitle', 'Import movies');
+    await o.p.fill('#stepCount', '4812');
+    await o.p.click('#stepAdd');
+
+    await o.p.selectOption('#stepStage', 'Exposure curation');
+    await o.p.fill('#stepTitle', 'Curate exposures');
+    await o.p.fill('#stepCount', '4390');
+    await o.p.click('#stepAdd');
+
+    await o.p.selectOption('#stepStage', 'Refinement');
+    await o.p.fill('#stepTitle', 'NU refinement');
+    await o.p.fill('#stepCount', '512004');
+    await o.p.fill('#stepParams', 'C2 symmetry');
+    await o.p.click('#stepAdd');
+
+    const c = await h.cards(), t1 = await h.cardText('J1'), f2 = await h.flowText('J2'), f3 = await h.flowText('J3'), t3 = await h.cardText('J3');
+    const ok = JSON.stringify(c) === JSON.stringify(['J1', 'J2', 'J3']) &&
+      t1.includes('4,812 micrographs') && f2 === '4,390 micrographs (91.2%)' &&
+      f3 === '512,004 particles' && t3.includes('C2 symmetry');
+    check('manual-steps-cards', ok, [c.join(','), t1, f2, f3, t3].join(' || '));
+  });
+  await attempt('manual-attach-files', async () => {
+    await o.p.setInputFiles('#fileIn', [
+      {name: 'refined_map.mrc', mimeType: 'application/octet-stream', buffer: fs.readFileSync(syn('J13_map_sharp.mrc'))},
+      {name: 'refined_fsc.txt', mimeType: 'text/plain', buffer: fs.readFileSync(syn('J13_fsc.txt'))},
+      {name: 'model_fit.pdb', mimeType: 'text/plain', buffer: fs.readFileSync(syn('model_fit.pdb'))},
+    ]);
+    await o.p.waitForTimeout(250);
+    const c = await h.cards(), t3 = await h.cardText('J3'), tf = await h.cardText('fit');
+    const ok = JSON.stringify(c) === JSON.stringify(['J1', 'J2', 'J3', 'fit']) &&
+      t3.includes(EXP.fsc_apix + ' Å/px') && t3.includes('Resolution ' + EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å') &&
+      tf.includes('Model: ' + P.id);
+    check('manual-attach-files', ok, c.join(',') + ' | ' + t3);
+  });
+  await attempt('manual-edit-delete', async () => {
+    await o.p.click('#jobList li[data-job="J2"]', {timeout: 3000});
+    await o.p.fill('#stepCount', '4400');
+    await o.p.click('#stepSave');
+    const f2 = await h.flowText('J2');
+    await o.p.selectOption('#stepStage', 'Post-processing');
+    await o.p.fill('#stepTitle', 'Sharpen');
+    await o.p.fill('#stepCount', '');
+    await o.p.click('#stepAdd');
+    const with4 = await h.cards();
+    await o.p.click('#jobList li[data-job="J4"]');
+    await o.p.click('#stepDel');
+    const afterDel = await h.cards();
+    check('manual-edit-delete', f2 === '4,400 micrographs (91.4%)' && with4.includes('J4') && JSON.stringify(afterDel) === JSON.stringify(['J1', 'J2', 'J3', 'fit']), f2 + ' | ' + afterDel.join(','));
+  });
+  await attempt('manual-roundtrip', async () => {
+    const before = await h.svg(), projDl = await h.download('#projSave');
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'manual.json', mimeType: 'application/json', buffer: projDl.buf});
+    await o.p.waitForTimeout(300);
+    const after = await h.svg();
+    check('manual-roundtrip', after === before && after.includes('4,400 micrographs (91.4%)') && after.includes('C2 symmetry'), 'manual workflow roundtrip mismatch');
+  });
+  await o.close();
 });

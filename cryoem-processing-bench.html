@@ -35,6 +35,7 @@ aside h2:first-child{margin-top:0}
 #jobList .uid{min-width:38px;font-variant-numeric:tabular-nums}
 #jobList .stg{margin-left:auto;font-size:11px;color:var(--mute);font-weight:400}
 #jobDetail{font-size:12px;color:var(--mute);white-space:pre-wrap;margin-top:6px}
+#stepBox{margin-top:6px}#stepToggle{cursor:pointer;font-size:13px;color:var(--acc);font-weight:600;user-select:none}
 #warnings{list-style:none;padding:0;margin:0}
 #warnings li{color:var(--warn);font-size:12px;margin:3px 0}
 #imgList{list-style:none;padding:0;margin:0;font-size:12px}
@@ -70,6 +71,14 @@ aside h2:first-child{margin-top:0}
   <div class="row"><input type="checkbox" id="o-showSide"><label for="o-showSide">Show side branches</label></div>
   <ul id="jobList"></ul>
   <div id="jobDetail"></div>
+  <details id="stepBox">
+    <summary id="stepToggle">+ Add step</summary>
+    <div class="row"><label for="stepStage">Stage</label><select id="stepStage"></select></div>
+    <div class="row"><label for="stepTitle">Title</label><input id="stepTitle" type="text" size="16"></div>
+    <div class="row"><label for="stepCount">Count</label><input id="stepCount" type="number" min="0" step="1"><select id="stepUnit" aria-label="Count unit"><option value="exposure">micrographs</option><option value="particle">particles</option></select></div>
+    <div class="row"><label for="stepParams">Params</label><input id="stepParams" type="text" size="16" placeholder="e.g. C2 symmetry"></div>
+    <div class="row"><button id="stepAdd" class="pri" type="button">Add step</button><button id="stepSave" type="button" hidden>Update</button><button id="stepDel" type="button" hidden>Delete</button></div>
+  </details>
   <h2>FSC</h2>
   <div class="row"><label for="fscCurve">Curve</label><select id="fscCurve"></select></div>
   <div class="row"><label for="fscBox">Box (px)</label><input id="fscBox" type="number" min="1" step="1"><label for="fscApix">Pixel (Å)</label><input id="fscApix" type="number" min="0" step="0.001"></div>
@@ -129,7 +138,7 @@ const blank = () => ({jobs: {}, cs: [], maps: {}, fsc: [], images: [], pdb: null
 let S = blank();
 
 /* ---------- parsing: job.json ---------- */
-const JOB_KEEP = ['project_uid', 'uid', 'uid_num', 'type', 'title', 'status', 'created_at', 'parents', 'children', 'input_slot_groups', 'output_result_groups', 'params_spec', 'version', 'auto', 'autoSlot'];
+const JOB_KEEP = ['project_uid', 'uid', 'uid_num', 'type', 'title', 'status', 'created_at', 'parents', 'children', 'input_slot_groups', 'output_result_groups', 'params_spec', 'version', 'auto', 'autoSlot', 'manual', 'note'];
 /* Returns a trimmed job document, or null when the JSON is not a cryoSPARC job document. Tolerates job_type for type. */
 function parseJobDoc(obj) {
   if (!obj || typeof obj !== 'object') return null;
@@ -335,7 +344,7 @@ async function loadFiles(list) {
         if (!h) { warn.push(f.name + ' has no readable MRC header.'); continue; }
         const pref = jobPrefix(name), job = !hasRealJobs() ? ensureAuto(pref, 'mrc', f.name) : (pref || S.finalUid || '');
         S.maps[job] = Object.assign({name: f.name}, h);
-        const aj = S.jobs[job]; if (aj && aj.auto) { if (h.apix) aj.params_spec.psize_A = {value: h.apix}; if (h.box) aj.params_spec.box_size_pix = {value: h.box}; }
+        const aj = S.jobs[job]; if (aj && (aj.auto || aj.manual)) { if (h.apix) aj.params_spec.psize_A = {value: h.apix}; if (h.box) aj.params_spec.box_size_pix = {value: h.box}; }
         n++;
       } else if (/\.(pdb|ent|mmcif|cif)$/.test(low)) {
         const txt = await readText(f), pdb = /\.m?m?cif$/.test(low) ? parseCif(txt, f.name) : parsePdb(txt, f.name);
@@ -361,7 +370,7 @@ async function loadFiles(list) {
 }
 function afterLoad() {
   const js = Object.values(S.jobs);
-  if (js.length && js.every(j => j.auto)) {
+  if (js.length && js.every(j => j.auto || j.manual)) {
     const ord = js.slice().sort((a, b) => a.uid_num - b.uid_num);
     ord.forEach((j, i) => { j.parents = i ? [ord[i - 1].uid] : []; });
   }
@@ -388,6 +397,10 @@ const STAGES = [
   ['Refinement', /refine|reconstruct/],
   ['Post-processing', /sharpen|local_resolution|local_filter|validation|deepemhancer|resolog|threedfsc|volume_tools|mask/],
   ['Model fit', /model|chimera|phenix/]];
+const MANUAL_STAGES = [['Import', 'import_movies', 'exposure'], ['Motion correction', 'patch_motion_correction', 'exposure'], ['CTF estimation', 'patch_ctf_estimation', 'exposure'],
+  ['Exposure curation', 'curate_exposures', 'exposure'], ['Particle picking', 'blob_picker', 'particle'], ['Extraction', 'extract_micrographs', 'particle'],
+  ['2D classification', 'class_2D', 'particle'], ['Ab-initio', 'homo_abinit', 'particle'], ['3D classification', 'hetero_refine', 'particle'],
+  ['Refinement', 'nonuniform_refine_new', 'particle'], ['CTF / motion refinement', 'ctf_refine', 'particle'], ['Post-processing', 'sharpen', 'particle']];
 const STAGE_COL = {'Import': OI[7], 'Motion correction': OI[4], 'CTF estimation': OI[4], 'Exposure curation': OI[4], 'Particle picking': OI[1], 'Extraction': OI[1],
   '2D classification': OI[2], 'Ab-initio': OI[3], '3D classification': OI[3], 'Refinement': OI[0], 'CTF / motion refinement': OI[0], 'Post-processing': OI[5], 'Model fit': OI[5], 'Other': '#999999'};
 function stageOf(j) { const t = (j.type || '').toLowerCase(); for (const [name, re] of STAGES) if (re.test(t)) return name; return 'Other'; }
@@ -418,7 +431,7 @@ function outflow(j, onPath) {
 }
 const PARAMS = [['psize_A', v => v + ' Å/px'], ['accel_kv', v => v + ' kV'], ['total_dose_e_per_A2', v => v + ' e⁻/Å²'], ['diameter', v => 'Ø ' + v + ' Å'], ['box_size_pix', v => 'box ' + v + ' px'],
   ['class2D_K', v => v + ' classes'], ['abinit_K', v => v + ' classes'], ['refine_symmetry', v => v + ' symmetry'], ['sharpen_bfactor', v => 'B = ' + v + ' Å²']];
-const paramLine = j => PARAMS.map(([k, f]) => { const v = param(j, k); return v === undefined || v === null || v === '' ? '' : f(v); }).filter(Boolean).join(' · ');
+const paramLine = j => PARAMS.map(([k, f]) => { const v = param(j, k); return v === undefined || v === null || v === '' ? '' : f(v); }).concat(j.note || '').filter(Boolean).join(' · ');
 const shortGroup = n => n.replace(/^particles_/, '').replace(/^exposures_/, '').replace(/^templates_/, 'classes ');
 const unit = t => t === 'particle' ? 'particles' : t === 'exposure' ? 'micrographs' : t === 'template' ? 'classes' : 'items';
 
@@ -469,8 +482,10 @@ function buildFigure() {
     const imgs = S.images.filter(im => im.job === uid), fscs = S.fsc.filter(f => f.job === uid);
     const media = imgs.length || fscs.length, tw = media ? cw * 0.5 : cw - 12;
     const lines = [[st, fs * 1.05, true], [uid + ' · ' + (j.title || j.type) + (j.status && j.status !== 'completed' ? ' (' + j.status + ')' : ''), fs, false]];
+    const mg = j.manual && j.output_result_groups[0], inf = mg ? {typ: mg.type, n: isFinite(mg.num_items) ? mg.num_items : null} : inflow(j);
     const of = outflow(j, onPath);
-    if (of.length > 1 || (of.length === 1 && /select|curate|class|hetero|abinit/.test(j.type))) lines.push([of.slice(0, 4).map(g => shortGroup(g.name) + ' ' + fmtN(g.n) + (g.used ? ' ✓' : '')).join(' · '), fs * 0.9, false]);
+    if (j.manual) { if (idx === 0 && inf.n != null) lines.push([fmtN(inf.n) + ' ' + unit(inf.typ), fs * 0.9, false]); }
+    else if (of.length > 1 || (of.length === 1 && /select|curate|class|hetero|abinit/.test(j.type))) lines.push([of.slice(0, 4).map(g => shortGroup(g.name) + ' ' + fmtN(g.n) + (g.used ? ' ✓' : '')).join(' · '), fs * 0.9, false]);
     if (opt.showParams) { const pl = paramLine(j); if (pl) lines.push([pl, fs * 0.9, false]); }
     fscs.forEach(f => { const c = f.cols[S.fscUser.curve] ? S.fscUser.curve : defaultCurve(f.cols), r = fscResolution(f, c); lines.push([r.res ? 'Resolution ' + r.res.toFixed(2) + ' Å (FSC 0.143, ' + c + ')' : 'Resolution not reported: ' + r.why, fs, !!r.res]); });
     const textH = lines.length * lh + fs * 0.8;
@@ -479,7 +494,6 @@ function buildFigure() {
     if (fscs.length) mh += fs * 14 * fscs.length;
     const h = Math.max(textH, mh + 8);
     // arrow with the inflow count
-    const inf = inflow(j);
     if (idx > 0) {
       const ax = pad + 18, y1 = y - gap + 2, y2 = y - 2;
       s += '<line x1="' + ax + '" x2="' + ax + '" y1="' + y1.toFixed(2) + '" y2="' + (y2 - 4).toFixed(2) + '" stroke="#000" stroke-width="0.75"/><path d="M' + (ax - 3) + ' ' + (y2 - 5).toFixed(2) + 'L' + ax + ' ' + y2.toFixed(2) + 'L' + (ax + 3) + ' ' + (y2 - 5).toFixed(2) + 'Z"/>';
@@ -537,7 +551,8 @@ function renderJobs(P) {
   const on = new Set(P ? P.jobs : []), all = Object.values(S.jobs).sort((a, b) => a.uid_num - b.uid_num);
   $('finalSel').innerHTML = all.map(j => '<option value="' + j.uid + '"' + (j.uid === S.finalUid ? ' selected' : '') + '>' + j.uid + ' · ' + esc(j.title || j.type) + '</option>').join('');
   $('jobList').innerHTML = all.map(j => '<li data-job="' + j.uid + '" class="' + (on.has(j.uid) ? 'path' : 'side') + (S.cur === j.uid ? ' cur' : '') + '"><span class="uid">' + j.uid + '</span><span>' + esc(j.title || j.type) + '</span><span class="stg">' + esc(stageOf(j)) + '</span></li>').join('');
-  const j = S.jobs[S.cur];
+  const j = S.jobs[S.cur], ed = !!(j && (j.manual || j.auto));
+  $('stepSave').hidden = !ed; $('stepDel').hidden = !ed; if (ed) $('stepSave').textContent = 'Update ' + j.uid;
   $('jobDetail').textContent = j ? [j.uid + ' ' + j.type + ' (' + (j.status || '?') + ')', 'Stage: ' + stageOf(j), 'Inputs: ' + (connections(j).map(c => c.job_uid + (c.group_name ? '.' + c.group_name : '')).join(', ') || 'none'),
     'Outputs: ' + (j.output_result_groups.map(g => g.name + ' ' + fmtN(g.num_items)).join(', ') || 'none')].concat(S.cs.filter(c => c.job === j.uid).map(c => c.name + ': ' + fmtN(c.rows) + ' rows')).join('\n') : '';
 }
@@ -615,7 +630,39 @@ $('clearBtn').onclick = () => { S = blank(); warn.length = 0; render(); };
 $('projSave').onclick = () => { if (!buildFigure()) return toast('Nothing to export yet'); download('cryoem-project-' + (S.finalUid || 'untitled') + '.json', new Blob([JSON.stringify(projectJson())], {type: 'application/json'})); };
 $('saveSvg').onclick = saveSvg; $('savePng').onclick = savePng;
 $('finalSel').onchange = e => { S.finalUid = e.target.value; render(); };
-$('jobList').onclick = e => { const li = e.target.closest('li[data-job]'); if (li) { S.cur = li.dataset.job; render(); } };
+$('stepStage').innerHTML = MANUAL_STAGES.map(([s]) => '<option value="' + esc(s) + '">' + esc(s) + '</option>').join('');
+$('stepStage').onchange = e => { const m = MANUAL_STAGES.find(x => x[0] === e.target.value); if (m) $('stepUnit').value = m[2]; };
+function applyStep(uid, isNew) {
+  const st = $('stepStage').value, m = MANUAL_STAGES.find(x => x[0] === st) || MANUAL_STAGES[9];
+  const title = $('stepTitle').value.trim() || m[0], cv = $('stepCount').value.trim(), ut = $('stepUnit').value;
+  const outs = cv !== '' && isFinite(+cv) && +cv >= 0 ? [{name: ut === 'exposure' ? 'exposures' : 'particles', type: ut, num_items: Math.round(+cv), passthrough: false}] : [];
+  const prev = S.jobs[uid];
+  S.jobs[uid] = parseJobDoc({uid, type: m[1], title, status: 'completed', parents: prev ? prev.parents : [], output_result_groups: outs, params_spec: prev ? prev.params_spec : {}, manual: true, note: $('stepParams').value.trim()});
+  if (isNew) { S.finalUid = uid; $('stepTitle').value = ''; $('stepCount').value = ''; $('stepParams').value = ''; }
+  afterLoad();
+}
+$('stepAdd').onclick = () => { const maxN = Object.values(S.jobs).reduce((a, j) => Math.max(a, j.uid_num || 0), 0); applyStep('J' + (maxN + 1), true); };
+$('stepSave').onclick = () => { if (S.cur && S.jobs[S.cur] && (S.jobs[S.cur].manual || S.jobs[S.cur].auto)) applyStep(S.cur, false); };
+$('stepDel').onclick = () => {
+  const u = S.cur; if (!u || !S.jobs[u] || !(S.jobs[u].manual || S.jobs[u].auto)) return;
+  delete S.jobs[u]; delete S.maps[u];
+  S.fsc.forEach(f => { if (f.job === u) f.job = ''; }); S.images.forEach(im => { if (im.job === u) im.job = ''; });
+  if (S.finalUid === u) S.finalUid = ''; S.cur = ''; afterLoad();
+};
+$('jobList').onclick = e => {
+  const li = e.target.closest('li[data-job]'); if (!li) return;
+  S.cur = li.dataset.job; const j = S.jobs[S.cur];
+  if (j && (j.manual || j.auto)) {
+    $('stepBox').open = true;
+    const st = stageOf(j); if (MANUAL_STAGES.some(x => x[0] === st)) $('stepStage').value = st;
+    $('stepTitle').value = j.title || '';
+    const g = j.output_result_groups[0];
+    $('stepCount').value = g && isFinite(g.num_items) ? String(g.num_items) : '';
+    if (g && (g.type === 'exposure' || g.type === 'particle')) $('stepUnit').value = g.type;
+    $('stepParams').value = j.note || '';
+  }
+  render();
+};
 $('fscCurve').onchange = e => { S.fscUser.curve = e.target.value; render(); };
 $('fscBox').onchange = e => { S.fscUser.box = e.target.value; render(); };
 $('fscApix').onchange = e => { S.fscUser.apix = e.target.value; render(); };
