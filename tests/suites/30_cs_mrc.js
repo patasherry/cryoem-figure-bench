@@ -74,6 +74,53 @@ suite('30_cs_mrc', async ({check, attempt, open, H, allJobs, syn, EXP}) => {
       !!(fl && fl.startsWith('912,455 particles (52.3%)')) && o.errs.length === 0;
     check('cs-unversioned-mismatch', ok, w.join(' / ') + ' | errs=' + o.errs.join(';'));
   });
+  await attempt('cs-adversarial-edges', async () => {
+    await o.p.click('#clearBtn');
+    await h2.loadFiles(allJobs());
+    await h2.loadFiles([csPayload('J10_004_particles_class_10.cs', 40000)]);
+    const wCls = await h2.warnings();
+    await o.p.click('#clearBtn');
+    await h2.loadFiles(allJobs().filter(f => !/[\/\\]J8[\/\\]/.test(f)));
+    const j8 = JSON.parse(fs.readFileSync(syn('P1', 'J8', 'job.json'), 'utf8'));
+    j8.output_results = [
+      null, 123,
+      {group_name: 'nonexistent', metafiles: ['J8/J8_bad.cs']},
+      {group_name: 'particles_selected', name: 'blob', versions: [false, '', null, null, 0], metafiles: [null, {}, 'J8/J8_a.cs', 'J8/J8_b.cs', 'J8/J8_zero.cs']},
+      {group_name: 'particles_excluded', name: 'alignments2D', metafiles: [null, null, 'P1/J8/J8_cleared_custom.cs']},
+      {group_name: 'particles_selected', name: 'ctf', passthrough: true, versions: [0], metafiles: ['P1/J8/J8_passthrough_blob.cs', 'P1/J8/J8_002_passthrough_particles_selected.cs']},
+      {group_name: 'particles_excluded', name: 'pick', versions: ['   ', -1, [5], ' 2 '], metafiles: ['J8/J8_ws.cs', 'J8/J8_neg.cs', 'J8/J8_arr5.cs', 'J8/J8_pad2.cs']},
+    ];
+    await h2.loadFiles([
+      {name: 'J8_job.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(j8))},
+      csPayload('J8_zero.cs', 800000),
+      csPayload('J8_cleared_custom.cs', 700000),
+      csPayload('J8_passthrough_blob.cs', 800000),
+      csPayload('J8_002_passthrough_particles_selected.cs', 800000),
+      csPayload('J8_ws.cs', 700000),
+      csPayload('J8_neg.cs', 700000),
+      csPayload('J8_arr5.cs', 700000),
+      csPayload('J8_pad2.cs', 700000),
+    ]);
+    const wA1 = await h2.warnings();
+    const proj = await h2.download('#projSave');
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'cs-adv.json', mimeType: 'application/json', buffer: proj.buf});
+    await o.p.waitForTimeout(250);
+    const wA2 = await h2.warnings();
+    const exp = [
+      'J8_zero.cs has 800,000 rows, but J8 reports 912,455 in particles_selected (version 000). The figure uses the job document.',
+      'J8_cleared_custom.cs has 700,000 rows, but J8 reports 831,755 in particles_excluded (version 002). The figure uses the job document.',
+      'J8_passthrough_blob.cs has 800,000 rows, but J8 reports 912,455 in particles_selected. The figure uses the job document.',
+      'J8_002_passthrough_particles_selected.cs has 800,000 rows, but J8 reports 912,455 in particles_selected (version 002). The figure uses the job document.',
+      'J8_ws.cs has 700,000 rows, but J8 reports 831,755 in particles_excluded (version 000). The figure uses the job document.',
+      'J8_neg.cs has 700,000 rows, but J8 reports 831,755 in particles_excluded (version 001). The figure uses the job document.',
+      'J8_arr5.cs has 700,000 rows, but J8 reports 831,755 in particles_excluded (version 002). The figure uses the job document.',
+      'J8_pad2.cs has 700,000 rows, but J8 reports 831,755 in particles_excluded (version 002). The figure uses the job document.',
+    ];
+    const matchAdv = w => w.length === exp.length && exp.every(e => w.includes(e));
+    check('cs-adversarial-edges', wCls.length === 0 && matchAdv(wA1) && matchAdv(wA2) && o.errs.length === 0,
+      'wCls=' + wCls.join(' / ') + ' | wA1=' + wA1.join(' / ') + ' | wA2=' + wA2.join(' / ') + ' | errs=' + o.errs.join(';'));
+  });
   await o.close();
 });
 
