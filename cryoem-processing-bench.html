@@ -148,8 +148,8 @@ function parseJobDoc(obj) {
   const d = {}; JOB_KEEP.forEach(k => { if (obj[k] !== undefined) d[k] = obj[k]; });
   d.type = String(type); d.uid_num = uidNum(uid);
   d.parents = Array.isArray(d.parents) ? d.parents.filter(p => /^J\d+$/.test(p)) : [];
-  d.input_slot_groups = Array.isArray(d.input_slot_groups) ? d.input_slot_groups : [];
-  d.output_result_groups = Array.isArray(d.output_result_groups) ? d.output_result_groups : [];
+  d.input_slot_groups = Array.isArray(d.input_slot_groups) ? d.input_slot_groups.filter(s => s && typeof s === 'object' && !Array.isArray(s)).map(s => s.connections == null || Array.isArray(s.connections) ? s : Object.assign({}, s, {connections: []})) : [];
+  d.output_result_groups = Array.isArray(d.output_result_groups) ? d.output_result_groups.filter(g => g && typeof g === 'object' && !Array.isArray(g)) : [];
   if (Array.isArray(d.output_results)) d.output_results = d.output_results.filter(r => r && typeof r === 'object' && !Array.isArray(r)).map(r => { const o = {group_name: String(r.group_name || r.group || ''), name: String(r.name || ''), metafiles: Array.isArray(r.metafiles) ? r.metafiles.map(m => typeof m === 'string' ? m : null) : []}; if (Array.isArray(r.versions)) o.versions = r.versions.map(v => typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : (typeof v === 'string' && /^\s*\d+\s*$/.test(v) ? v.trim() : null)); if (r.passthrough) o.passthrough = true; return o; }); else delete d.output_results;
   d.params_spec = d.params_spec && typeof d.params_spec === 'object' ? d.params_spec : {};
   return d;
@@ -641,10 +641,10 @@ function renderWarnings(P) {
     const base = String(c.name || '').replace(/^.*[\/\\]/, ''), bLow = base.toLowerCase(), fm = /^J\d+_(?:(\d+)_)?(.+)\.(?:cs|npy)$/i.exec(base);
     let ver = '', g = null;
     for (const r of j.output_results || []) {
-      const ms = r && Array.isArray(r.metafiles) ? r.metafiles : [], idx = ms.findIndex(m => typeof m === 'string' && m.replace(/^.*[\/\\]/, '').toLowerCase() === bLow);
+      const ms = r && Array.isArray(r.metafiles) ? r.metafiles : [], idx = ms.findIndex(m => typeof m === 'string' && m.replace(/^.*[\/\\]/, '').replace(/^>+/, '').toLowerCase() === bLow);
       if (idx < 0) continue;
       const rg = outGroup(j, r.group_name) || outGroup(j, r.name); if (!rg) continue;
-      const mm = /^J\d+_(\d+)_/i.exec(ms[idx].replace(/^.*[\/\\]/, '')), rv = Array.isArray(r.versions) ? r.versions[idx] : null, vs = typeof rv === 'number' && Number.isInteger(rv) && rv >= 0 ? String(rv) : (typeof rv === 'string' && /^\s*\d+\s*$/.test(rv) ? rv.trim() : '');
+      const mm = /^J\d+_(\d+)_/i.exec(ms[idx].replace(/^.*[\/\\]/, '').replace(/^>+/, '')), rv = Array.isArray(r.versions) ? r.versions[idx] : null, vs = typeof rv === 'number' && Number.isInteger(rv) && rv >= 0 ? String(rv) : (typeof rv === 'string' && /^\s*\d+\s*$/.test(rv) ? rv.trim() : '');
       g = rg; ver = (fm && fm[1]) || (mm && mm[1]) || (r.passthrough || /passthrough/i.test(ms[idx]) || /passthrough/i.test(base) ? '' : (vs ? vs.padStart(3, '0') : String(idx).padStart(3, '0'))); break;
     }
     if (!g && fm) { ver = fm[1] || ''; g = outGroup(j, fm[2]) || outGroup(j, fm[2].replace(/^passthrough_|_passthrough$/i, '')); }

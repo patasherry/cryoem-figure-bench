@@ -121,6 +121,42 @@ suite('30_cs_mrc', async ({check, attempt, open, H, allJobs, syn, EXP}) => {
     check('cs-adversarial-edges', wCls.length === 0 && matchAdv(wA1) && matchAdv(wA2) && o.errs.length === 0,
       'wCls=' + wCls.join(' / ') + ' | wA1=' + wA1.join(' / ') + ' | wA2=' + wA2.join(' / ') + ' | errs=' + o.errs.join(';'));
   });
+  await attempt('cs-gt-sigil-and-malformed-groups', async () => {
+    await o.p.click('#clearBtn');
+    await h2.loadFiles(allJobs().filter(f => !/[\/\\]J8[\/\\]/.test(f)));
+    const j8 = JSON.parse(fs.readFileSync(syn('P1', 'J8', 'job.json'), 'utf8'));
+    j8.input_slot_groups = [null, 99, {name: 'particles', type: 'particle', connections: 42}, ...j8.input_slot_groups];
+    j8.output_result_groups = [null, 42, [], ...j8.output_result_groups];
+    j8.output_results = [
+      {group_name: 'particles_selected', name: 'blob', versions: [null, '007'], metafiles: [null, '>J8_particles_selected.cs']},
+      {group: 'particles_excluded', name: 'alignments2D', versions: [null, '009'], metafiles: [null, '>J8_custom_excl.cs']},
+    ];
+    await h2.loadFiles([
+      {name: 'J8_job.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(j8))},
+      csPayload('J8_particles_selected.cs', 800000),
+      csPayload('J8_custom_excl.cs', 700000),
+    ]);
+    await o.p.click('#jobList li[data-job="J8"]');
+    const det1 = await h2.text('#jobDetail'), w1 = await h2.warnings(), cards1 = await h2.cards();
+    const proj = await h2.download('#projSave');
+    const rawProj = JSON.parse(proj.buf.toString('utf8'));
+    rawProj.jobs.J8.input_slot_groups = [null, {name: 'bad', connections: 42}, ...rawProj.jobs.J8.input_slot_groups];
+    rawProj.jobs.J8.output_result_groups = [null, 42, ...rawProj.jobs.J8.output_result_groups];
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'cs-gt.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(rawProj))});
+    await o.p.waitForTimeout(250);
+    await o.p.click('#jobList li[data-job="J8"]');
+    const det2 = await h2.text('#jobDetail'), w2 = await h2.warnings(), cards2 = await h2.cards();
+    const expGt = [
+      'J8_particles_selected.cs has 800,000 rows, but J8 reports 912,455 in particles_selected (version 007). The figure uses the job document.',
+      'J8_custom_excl.cs has 700,000 rows, but J8 reports 831,755 in particles_excluded (version 009). The figure uses the job document.',
+    ];
+    const okW = w => w.length === 2 && expGt.every(e => w.includes(e));
+    const okDet = d => d.includes('particles_selected 912,455') && !d.includes('undefined');
+    check('cs-gt-sigil-and-malformed-groups',
+      cards1.includes('J8') && cards2.includes('J8') && okW(w1) && okW(w2) && okDet(det1) && okDet(det2) && o.errs.length === 0,
+      JSON.stringify({w1, w2, det1, det2, errs: o.errs}));
+  });
   await o.close();
 });
 
