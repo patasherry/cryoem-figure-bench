@@ -210,8 +210,8 @@ function parseCs(buf, wantCtf) {
   for (let i = 0; i < rows; i++) {
     const r = d0 + i * stride;
     if (cf) { const v = rdF(cf, r); if (isFinite(v) && v > 0) fits.push(v); }
-    if (d1 && d2) { const v1 = rdF(d1, r), v2 = rdF(d2, r), u = isFinite(v1 + v2) ? (v1 + v2) / 20000 : v1 / 20000 + v2 / 20000; if (isFinite(v1) && isFinite(v2) && isFinite(u) && u > 0) dfs.push(u); }
-    else if (d1 || d2) { const v = rdF(d1 || d2, r); if (isFinite(v) && v > 0) dfs.push(v / 10000); }
+    if (d1 || d2) { const v1 = d1 ? rdF(d1, r) : NaN, v2 = d2 ? rdF(d2, r) : NaN, f1 = isFinite(v1), f2 = isFinite(v2);
+      const u = f1 && f2 ? (isFinite(v1 + v2) ? (v1 + v2) / 20000 : v1 / 20000 + v2 / 20000) : f1 ? v1 / 10000 : f2 ? v2 / 10000 : NaN; if (isFinite(u) && u > 0) dfs.push(u); }
   }
   const pct = (a, q) => { if (!a.length) return null; const k = q * (a.length - 1), lo = Math.floor(k), hi = Math.ceil(k); return +(a[lo] + (a[hi] - a[lo]) * (k - lo)).toFixed(6); };
   fits.sort((a, b) => a - b); dfs.sort((a, b) => a - b);
@@ -410,7 +410,7 @@ async function loadFiles(list) {
         let cs = parseCs(await readBuf(f, 131072), want);
         if (!cs) { warn.push(f.name + ' is not a NumPy (.cs) file.'); continue; }
         if (want && cs.hasCtf && !cs.ctf && f.size > 131072 && f.size <= 134217728) cs = parseCs(await readBuf(f), true) || cs;
-        const pref = jobPrefix(name), m = !pref && cs.ctf && hasRealJobs() ? Object.values(S.jobs).filter(j => (stageOf(j) === 'Exposure curation' || stageOf(j) === 'CTF estimation') && j.output_result_groups.some(g => g.type === 'exposure' && !/rejected|incomplete|excluded|fail/i.test(g.name) && g.num_items === cs.rows)) : [];
+        const pref = jobPrefix(name), m = !pref && cs.ctf && hasRealJobs() ? Object.values(S.jobs).filter(j => (stageOf(j) === 'Exposure curation' || stageOf(j) === 'CTF estimation') && j.output_result_groups.some(g => g && g.type === 'exposure' && !/rejected|incomplete|excluded|fail/i.test(g.name || '') && g.num_items === cs.rows)) : [];
         const job = !hasRealJobs() ? ensureAuto(pref, 'cs', cs.ctf ? 'exposure_' + f.name : f.name) : (pref || (m.length === 1 ? m[0].uid : pref));
         S.cs = S.cs.filter(c => c.name !== f.name); S.cs.push(cs.ctf ? {name: f.name, job, rows: cs.rows, ctf: cs.ctf} : {name: f.name, job, rows: cs.rows}); n++;
       } else if (/\.mrcs?$|\.map$/.test(low)) {
@@ -475,7 +475,7 @@ const STAGES = [
   ['2D classification', /class_?2d|select_?2d|auto_select_2d|rebalance/],
   ['Ab-initio', /abinit/],
   ['3D classification', /hetero_refine|class_?3d|var_?3d|3d_?va|3d_?var|sym_expand|symmetry_expan|subtract|(?:3d)?flex(?!.*reconstruct)/],
-  ['Refinement', /refine|reconstruct/],
+  ['Refinement', /refine|reconstruct|ews_correct|ewald/],
   ['Post-processing', /sharpen|local_resolution|local_filter|validation|deepemhancer|resolog|threedfsc|volume_tools|mask|orientation_diagnostics|orient_diag|cfar|reslog|volume_denois|denois/],
   ['Model fit', /model|chimera|phenix/]];
 const MANUAL_STAGES = [['Import', 'import_movies', 'exposure'], ['Motion correction', 'patch_motion_correction', 'exposure'], ['CTF estimation', 'patch_ctf_estimation', 'exposure'],
@@ -631,7 +631,7 @@ function buildFigure() {
     if (opt.showParams) { const pl = paramLine(j); if (pl) lines.push([pl, fs * 0.9, false]); }
     fscs.forEach(f => { const c = f.cols[S.fscUser.curve] ? S.fscUser.curve : defaultCurve(f.cols), r = fscResolution(f, c); lines.push([r.res ? 'Resolution ' + r.res.toFixed(2) + ' Å (FSC 0.143, ' + c + ')' : 'Resolution not reported: ' + r.why, fs, !!r.res]); });
     if (st === 'CTF estimation' || st === 'Exposure curation') {
-      const ag = j.output_result_groups.filter(g => g.type === 'exposure' && !/rejected|incomplete|excluded|fail/i.test(g.name));
+      const ag = j.output_result_groups.filter(g => g && g.type === 'exposure' && !/rejected|incomplete|excluded|fail/i.test(g.name || ''));
       let best = null, bs = -1;
       S.cs.forEach(c => {
         if (c.job !== uid || !c.ctf || /particle|template|volume|mask|rejected|incomplete|excluded|fail/i.test(c.name)) return;

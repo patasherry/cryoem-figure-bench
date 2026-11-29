@@ -302,10 +302,11 @@ suite('35_ctf_stats', async ({check, attempt, open, H, allJobs, syn, EXP, overla
       ['J12', 'flex_train', '3D classification'],
       ['J13', 'flex_reconstruct', 'Refinement'],
       ['J14', 'flex_highres_reconstruct', 'Refinement'],
-      ['J15', 'orientation_diagnostics', 'Post-processing'],
-      ['J16', 'volume_denoiser', 'Post-processing'],
-      ['J17', 'sym_expand', '3D classification'],
-      ['J18', 'particle_subtract', '3D classification'],
+      ['J15', 'ews_correct', 'Refinement'],
+      ['J16', 'orientation_diagnostics', 'Post-processing'],
+      ['J17', 'volume_denoiser', 'Post-processing'],
+      ['J18', 'sym_expand', '3D classification'],
+      ['J19', 'particle_subtract', '3D classification'],
     ];
     const files = v5Types.map(([uid, type], idx) => jobBuf(uid + '_job.json', {
       uid, type, title: type, status: 'completed',
@@ -318,9 +319,49 @@ suite('35_ctf_stats', async ({check, attempt, open, H, allJobs, syn, EXP, overla
     const stgs = await o.p.$$eval('#jobList li', ls => Object.fromEntries(ls.map(li => [li.dataset.job, li.querySelector('.stg').textContent])));
     const fin = await o.p.$eval('#finalSel', el => el.value);
     const bad = v5Types.filter(([uid, , expStg]) => stgs[uid] !== expStg || stgs[uid] === 'Other');
-    // J17 (sym_expand) and J18 (particle_subtract) are not in LATE, so defaultFinal picks J16 (volume_denoiser, Post-processing)
-    check('v5-stages', Object.keys(stgs).length === v5Types.length && bad.length === 0 && fin === 'J16' && o.errs.length === 0,
+    // J18 (sym_expand) and J19 (particle_subtract) are not in LATE, so defaultFinal picks J17 (volume_denoiser, Post-processing)
+    check('v5-stages', Object.keys(stgs).length === v5Types.length && bad.length === 0 && fin === 'J17' && o.errs.length === 0,
       JSON.stringify({stgs, bad, fin, errs: o.errs}));
+  });
+
+  // 11. 4-column .cs with per-row ctf/df2_A = NaN fallback and null/nameless output_result_groups guard
+  await attempt('df2-nan-and-null-group-guard', async () => {
+    await o.p.click('#clearBtn');
+    const j4 = {
+      uid: 'J4', type: 'curate_exposures_v2', title: 'Curate Partial Defocus', status: 'completed',
+      parents: [], input_slot_groups: [],
+      output_result_groups: [{type: 'exposure'}, {name: 'exposures_accepted', type: 'exposure', num_items: 110, passthrough: false}],
+      params_spec: {}
+    };
+    const j14 = {
+      uid: 'J14', type: 'sharpen', title: 'Sharpen', status: 'completed',
+      parents: ['J4'], input_slot_groups: [{name: 'exposures', type: 'exposure', connections: [{job_uid: 'J4', group_name: 'exposures_accepted', type: 'exposure'}]}],
+      output_result_groups: [{name: 'volume', type: 'volume', num_items: 1, passthrough: false}],
+      params_spec: {}
+    };
+    const j20Side = {
+      uid: 'J20', type: 'curate_exposures_v2', title: 'Side Malformed Groups', status: 'completed',
+      parents: [], input_slot_groups: [],
+      output_result_groups: [null, {name: 'exposures_accepted', type: 'exposure', num_items: 999, passthrough: false}],
+      params_spec: {}
+    };
+    const nanDf2Cs = makeNpy(110, [['uid', '<u8'], ['ctf/ctf_fit_to_A', '<f4'], ['ctf/df1_A', '<f4'], ['ctf/df2_A', '<f4']], i => {
+      if (i < 10) return {'uid': i + 1, 'ctf/ctf_fit_to_A': i % 2 ? NaN : -1, 'ctf/df1_A': NaN, 'ctf/df2_A': Infinity};
+      const k = i - 10;
+      return {'uid': i + 1, 'ctf/ctf_fit_to_A': 3.50, 'ctf/df1_A': 10000 + (k / 99) * 10000, 'ctf/df2_A': NaN};
+    });
+    await o.p.setInputFiles('#fileIn', [
+      jobBuf('J4_job.json', j4),
+      jobBuf('J14_job.json', j14),
+      jobBuf('J20_job.json', j20Side),
+      memFile('exposures_accepted.cs', nanDf2Cs),
+    ]);
+    await o.p.waitForTimeout(250);
+    const txt4 = await h.cardText('J4'), c4 = parseCtfCard(txt4), warns = await h.warnings();
+    check('df2-nan-and-null-group-guard',
+      !txt4.includes('NaN') && near(c4.fit, 3.50, 0.05) && near(c4.df5, 1.05, 0.05) && near(c4.df95, 1.95, 0.05) &&
+      warns.length === 0 && o.errs.length === 0,
+      JSON.stringify({txt4, c4, warns, errs: o.errs}));
   });
 
   await o.close();
