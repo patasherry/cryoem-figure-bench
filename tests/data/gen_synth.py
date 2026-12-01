@@ -110,14 +110,21 @@ for j in JOBS:
     d = os.path.join(OUT, 'P1', j['uid']); os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, 'job.json'), 'w') as f: json.dump(j, f, indent=2)
 
-# ---- .cs (npy) files
-def write_cs(path, n):
-    arr = np.zeros(n, dtype=[('uid', '<u8'), ('ctf/ctf_fit_to_A', '<f4')])
+# ---- .cs (npy) files: structured array with uid, ctf/ctf_fit_to_A (A), ctf/df1_A (A), ctf/df2_A (A)
+def write_cs(path, n, fit0=3.0, df0=8100.0):
+    arr = np.zeros(n, dtype=[('uid', '<u8'), ('ctf/ctf_fit_to_A', '<f4'), ('ctf/df1_A', '<f4'), ('ctf/df2_A', '<f4')])
+    idx = np.arange(n, dtype=np.float64)
     arr['uid'] = np.arange(n, dtype='<u8') + 10**15
-    arr['ctf/ctf_fit_to_A'] = 3.0 + (np.arange(n) % 40) * 0.05
+    arr['ctf/ctf_fit_to_A'] = fit0 + (idx % 40) * 0.04
+    arr['ctf/df1_A'] = df0 + (idx % 80) * 200.0
+    arr['ctf/df2_A'] = arr['ctf/df1_A'] + 1600.0
     with open(path, 'wb') as f: np.save(f, arr)
-write_cs(os.path.join(OUT, 'J4_exposures_accepted.cs'), 4390)
-write_cs(os.path.join(OUT, 'J4_000_exposures_accepted.cs'), 4000)  # an older intermediate version: count disagrees
+    fit = arr['ctf/ctf_fit_to_A'].astype(np.float64)
+    df_um = ((arr['ctf/df1_A'].astype(np.float64) + arr['ctf/df2_A'].astype(np.float64)) * 0.5) / 10000.0
+    p5, p95 = np.percentile(df_um, [5, 95])
+    return {'fit_median_A': round(float(np.median(fit)), 4), 'defocus_p5_um': round(float(p5), 4), 'defocus_p95_um': round(float(p95), 4)}
+ctf_j4 = write_cs(os.path.join(OUT, 'J4_exposures_accepted.cs'), 4390, fit0=3.0, df0=8100.0)
+ctf_j4_000 = write_cs(os.path.join(OUT, 'J4_000_exposures_accepted.cs'), 4000, fit0=4.6, df0=11100.0)  # an older intermediate version: count & stats differ
 
 # ---- MRC map: 64^3, mode 0 (int8), pixel 1.06 A
 BOX, APIX = 64, 1.06
@@ -239,6 +246,15 @@ expected = {
     'edge_counts': {'J4>J5': 4390, 'J6>J7': 1744210, 'J8>J9': 912455, 'J10>J11': 512004},
     'fsc_box': BOX, 'fsc_apix': APIX, 'fsc_res_A': expected_fsc, 'fsc_default': 'fsc_noisesub',
     'cs_rows': {'J4_exposures_accepted.cs': 4390, 'J4_000_exposures_accepted.cs': 4000},
+    'ctf': {
+        'fit_median_A': ctf_j4['fit_median_A'],
+        'defocus_p5_um': ctf_j4['defocus_p5_um'],
+        'defocus_p95_um': ctf_j4['defocus_p95_um'],
+        'by_file': {
+            'J4_exposures_accepted.cs': ctf_j4,
+            'J4_000_exposures_accepted.cs': ctf_j4_000,
+        },
+    },
     'pdb': {'id': PDB_ID, 'chains': ['A', 'B'], 'residues': 24, 'atoms': len(heavy_b),
             'ligands': ['ATP', 'MG'], 'mean_b': round(sum(heavy_b) / len(heavy_b), 1), 'cc': FIT_CC},
 }
