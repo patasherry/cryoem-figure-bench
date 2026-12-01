@@ -33,7 +33,7 @@ aside h2:first-child{margin-top:0}
 #jobList li.side{color:var(--mute)}
 #jobList li.cur{background:var(--sel)}
 #jobList .uid{min-width:38px;font-variant-numeric:tabular-nums}
-#jobList .stg{margin-left:auto;font-size:11px;color:var(--mute);font-weight:400}
+#jobList .stg{margin-left:auto;font-size:11px;color:var(--mute);font-weight:400;white-space:nowrap}#jobList input.jobLabel{flex:1;min-width:0;padding:1px 4px;border-radius:4px;font-size:12px}#jobList input.jobLabel::placeholder{color:var(--mute);font-weight:400;opacity:1}#jobList input.jobLabel:focus{border-color:var(--acc);outline:none}
 #jobDetail{font-size:12px;color:var(--mute);white-space:pre-wrap;margin-top:6px}
 #stepBox{margin-top:6px}#stepToggle{cursor:pointer;font-size:13px;color:var(--acc);font-weight:600;user-select:none}
 #warnings{list-style:none;padding:0;margin:0}
@@ -577,7 +577,7 @@ function buildFigure() {
     const j = S.jobs[uid], st = stageOf(j), side = !onPath.has(uid), col = side ? '#bbbbbb' : STAGE_COL[st] || '#999';
     const imgs = S.images.filter(im => im.job === uid), fscs = S.fsc.filter(f => f.job === uid);
     const media = imgs.length || fscs.length, tw = media ? cw * 0.5 : cw - 12;
-    const lines = [[st, fs * 1.05, true], [uid + ' · ' + (j.title || j.type) + (j.status && j.status !== 'completed' ? ' (' + j.status + ')' : ''), fs, false]];
+    const lines = [[st, fs * 1.05, true], [uid + ' · ' + (((S.labels && S.labels[uid]) || '').trim() || j.title || j.type) + (j.status && j.status !== 'completed' ? ' (' + j.status + ')' : ''), fs, false]];
     const mg = j.manual && j.output_result_groups[0], inf = mg ? {typ: mg.type, n: isFinite(mg.num_items) ? mg.num_items : null} : inflow(j);
     const of = outflow(j, onPath);
     if (j.manual) { if (idx === 0 && inf.n != null) lines.push([fmtN(inf.n) + ' ' + unit(inf.typ), fs * 0.9, false]); }
@@ -656,12 +656,12 @@ function renderWarnings(P) {
 function renderJobs(P) {
   const on = new Set(P ? P.jobs : []), all = Object.values(S.jobs).sort((a, b) => a.uid_num - b.uid_num);
   $('finalSel').innerHTML = all.map(j => '<option value="' + j.uid + '"' + (j.uid === S.finalUid ? ' selected' : '') + '>' + j.uid + ' · ' + esc(j.title || j.type) + '</option>').join('');
-  $('jobList').innerHTML = all.map(j => '<li data-job="' + j.uid + '" class="' + (on.has(j.uid) ? 'path' : 'side') + (S.cur === j.uid ? ' cur' : '') + '"><span class="uid">' + j.uid + '</span><span>' + esc(j.title || j.type) + '</span><span class="stg">' + esc(stageOf(j)) + '</span></li>').join('');
-  const j = S.jobs[S.cur], ed = !!(j && (j.manual || j.auto));
-  $('stepSave').hidden = !ed; $('stepDel').hidden = !ed; if (ed) $('stepSave').textContent = 'Update ' + j.uid;
-  $('jobDetail').textContent = j ? [j.uid + ' ' + j.type + ' (' + (j.status || '?') + ')', 'Stage: ' + stageOf(j), 'Inputs: ' + (connections(j).map(c => c.job_uid + (c.group_name ? '.' + c.group_name : '')).join(', ') || 'none'),
-    'Outputs: ' + (j.output_result_groups.map(g => g.name + ' ' + fmtN(g.num_items)).join(', ') || 'none')].concat(S.cs.filter(c => c.job === j.uid).map(c => c.name + ': ' + fmtN(c.rows) + ' rows')).join('\n') : '';
-}
+  $('jobList').innerHTML = all.map(j => '<li data-job="' + j.uid + '" class="' + (on.has(j.uid) ? 'path' : 'side') + (S.cur === j.uid ? ' cur' : '') + '"><span class="uid">' + j.uid + '</span><input class="jobLabel" type="text" data-job="' + j.uid + '" value="' + esc((S.labels && S.labels[j.uid]) || '') + '" placeholder="' + esc(j.title || j.type) + '" title="' + esc(j.title || j.type) + '" aria-label="Label for ' + j.uid + '"><span class="stg">' + esc(stageOf(j)) + '</span></li>').join('');
+  syncJobCur(); }
+function syncJobCur() {
+  Array.from($('jobList').children).forEach(li => li.classList.toggle('cur', li.dataset.job === S.cur));
+  const j = S.jobs[S.cur], ed = !!(j && (j.manual || j.auto)); $('stepSave').hidden = !ed; $('stepDel').hidden = !ed; if (ed) $('stepSave').textContent = 'Update ' + j.uid;
+  $('jobDetail').textContent = j ? [j.uid + ' ' + j.type + ' (' + (j.status || '?') + ')', 'Stage: ' + stageOf(j), 'Inputs: ' + (connections(j).map(c => c.job_uid + (c.group_name ? '.' + c.group_name : '')).join(', ') || 'none'), 'Outputs: ' + (j.output_result_groups.map(g => g.name + ' ' + fmtN(g.num_items)).join(', ') || 'none')].concat(S.cs.filter(c => c.job === j.uid).map(c => c.name + ': ' + fmtN(c.rows) + ' rows')).join('\n') : ''; }
 function renderFsc() {
   const fs = S.fsc[S.fsc.length - 1];
   $('fscCurve').innerHTML = fs ? Object.keys(fs.cols).map(k => '<option' + (k === S.fscUser.curve ? ' selected' : '') + '>' + esc(k) + '</option>').join('') : '';
@@ -702,12 +702,12 @@ function savePng() {
 }
 /* ---------- projects ---------- */
 const APP = 'Cryo-EM Processing Bench', SCHEMA = 1;
-function projectJson() { return {app: APP, schemaVersion: SCHEMA, savedAt: new Date().toISOString(), opt: Object.assign({}, opt), jobs: S.jobs, cs: S.cs, maps: S.maps, fsc: S.fsc, images: S.images, pdb: S.pdb, fit: S.fit, finalUid: S.finalUid, fscUser: S.fscUser}; }
+function projectJson() { return {app: APP, schemaVersion: SCHEMA, savedAt: new Date().toISOString(), opt: Object.assign({}, opt), jobs: S.jobs, labels: Object.assign({}, S.labels), cs: S.cs, maps: S.maps, fsc: S.fsc, images: S.images, pdb: S.pdb, fit: S.fit, finalUid: S.finalUid, fscUser: S.fscUser}; }
 function openProject(o) {
   if (!o || o.app !== APP) { warn.push('This .json is not a ' + APP + ' project.'); return; }
   const n = blank(); ['cs', 'maps', 'fsc', 'images', 'pdb', 'finalUid'].forEach(k => { if (o[k] !== undefined) n[k] = o[k]; });
-  if (o.fit) n.fit = Object.assign(n.fit, o.fit);
-  if (o.fscUser) n.fscUser = Object.assign(n.fscUser, o.fscUser);
+  if (o.fit) n.fit = Object.assign(n.fit, o.fit); if (o.fscUser) n.fscUser = Object.assign(n.fscUser, o.fscUser);
+  if (o.labels && typeof o.labels === 'object' && !Array.isArray(o.labels)) { n.labels = {}; Object.keys(o.labels).forEach(k => { if (/^J\d+$/.test(k) && typeof o.labels[k] === 'string' && o.labels[k].trim()) n.labels[k] = o.labels[k].trim(); }); }
   Object.values(o.jobs || {}).forEach(d => { const j = parseJobDoc(d); if (j) n.jobs[j.uid] = j; });
   S = n; if (o.opt) { opt = Object.assign({}, DEF, o.opt); saveOpt(); }
 }
@@ -754,7 +754,7 @@ $('stepDel').onclick = () => {
   const ps = S.jobs[u].parents;
   Object.values(S.jobs).forEach(k => { if (k !== S.jobs[u] && (k.manual || k.auto) && k.parents.includes(u)) k.parents = [...new Set(k.parents.flatMap(p => p === u ? ps : [p]).filter(p => p !== k.uid))]; });
   delete S.jobs[u]; delete S.maps[u];
-  S.fsc = S.fsc.filter(f => f.job !== u); S.cs = S.cs.filter(c => c.job !== u); S.images.forEach(im => { if (im.job === u) im.job = ''; });
+  if (S.labels) delete S.labels[u]; S.fsc = S.fsc.filter(f => f.job !== u); S.cs = S.cs.filter(c => c.job !== u); S.images.forEach(im => { if (im.job === u) im.job = ''; });
   if (S.finalUid === u) S.finalUid = ps.find(p => p !== u && S.jobs[p]) || ''; S.cur = ''; afterLoad();
 };
 $('jobList').onclick = e => {
@@ -763,14 +763,14 @@ $('jobList').onclick = e => {
   if (j && (j.manual || j.auto)) {
     $('stepBox').open = true;
     const st = stageOf(j), m = MANUAL_STAGES.find(x => x[0] === st); if (m) $('stepStage').value = st;
-    $('stepTitle').value = j.title || '';
-    const g = j.output_result_groups[0];
+    $('stepTitle').value = j.title || ''; const g = j.output_result_groups[0];
     $('stepCount').value = g && isFinite(g.num_items) ? String(g.num_items) : '';
     if (g && (g.type === 'exposure' || g.type === 'particle')) $('stepUnit').value = g.type; else if (m) $('stepUnit').value = m[2];
     $('stepParams').value = j.note || '';
   }
-  render();
-};
+  syncJobCur(); };
+const onJobLabel = (e, tr) => { if (!e.target || !e.target.classList || !e.target.classList.contains('jobLabel')) return; const u = e.target.dataset.job; if (!u || !S.jobs[u]) return; const v = e.target.value.trim(); if (tr) e.target.value = v; if (v) (S.labels || (S.labels = {}))[u] = v; else if (S.labels) delete S.labels[u]; const fig = buildFigure(); renderWarnings(fig && fig.P); if (fig) { $('paper').innerHTML = fig.svg; $('figNote').textContent = (S.finalUid ? fig.P.jobs.length + ' jobs on the path to ' + S.finalUid : 'Model fit') + ' · ' + opt.widthMM + ' mm wide'; } };
+$('jobList').oninput = e => onJobLabel(e, false); $('jobList').onchange = e => onJobLabel(e, true);
 $('fscCurve').onchange = e => { S.fscUser.curve = e.target.value; render(); };
 $('fscBox').onchange = e => { S.fscUser.box = e.target.value; render(); };
 $('fscApix').onchange = e => { S.fscUser.apix = e.target.value; render(); };
