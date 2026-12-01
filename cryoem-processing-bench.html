@@ -139,7 +139,7 @@ const blank = () => ({jobs: {}, cs: [], maps: {}, fsc: [], images: [], pdb: null
 let S = blank();
 
 /* ---------- parsing: job.json ---------- */
-const JOB_KEEP = ['project_uid', 'uid', 'uid_num', 'type', 'title', 'status', 'created_at', 'parents', 'children', 'input_slot_groups', 'output_result_groups', 'params_spec', 'version', 'auto', 'autoSlot', 'manual', 'note'];
+const JOB_KEEP = ['project_uid', 'uid', 'uid_num', 'type', 'title', 'status', 'created_at', 'parents', 'children', 'input_slot_groups', 'output_result_groups', 'output_results', 'params_spec', 'version', 'auto', 'autoSlot', 'manual', 'note'];
 /* Returns a trimmed job document, or null when the JSON is not a cryoSPARC job document. Tolerates job_type for type. */
 function parseJobDoc(obj) {
   if (!obj || typeof obj !== 'object') return null;
@@ -148,8 +148,9 @@ function parseJobDoc(obj) {
   const d = {}; JOB_KEEP.forEach(k => { if (obj[k] !== undefined) d[k] = obj[k]; });
   d.type = String(type); d.uid_num = uidNum(uid);
   d.parents = Array.isArray(d.parents) ? d.parents.filter(p => /^J\d+$/.test(p)) : [];
-  d.input_slot_groups = Array.isArray(d.input_slot_groups) ? d.input_slot_groups : [];
-  d.output_result_groups = Array.isArray(d.output_result_groups) ? d.output_result_groups : [];
+  d.input_slot_groups = Array.isArray(d.input_slot_groups) ? d.input_slot_groups.filter(s => s && typeof s === 'object' && !Array.isArray(s)).map(s => s.connections == null || Array.isArray(s.connections) ? s : Object.assign({}, s, {connections: []})) : [];
+  d.output_result_groups = Array.isArray(d.output_result_groups) ? d.output_result_groups.filter(g => g && typeof g === 'object' && !Array.isArray(g)) : [];
+  if (Array.isArray(d.output_results)) d.output_results = d.output_results.filter(r => r && typeof r === 'object' && !Array.isArray(r)).map(r => { const o = {group_name: String(r.group_name || r.group || ''), name: String(r.name || ''), metafiles: Array.isArray(r.metafiles) ? r.metafiles.map(m => typeof m === 'string' ? m : null) : []}; if (Array.isArray(r.versions)) o.versions = r.versions.map(v => typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : (typeof v === 'string' && /^\s*\d+\s*$/.test(v) ? v.trim() : null)); if (r.passthrough) o.passthrough = true; return o; }); else delete d.output_results;
   d.params_spec = d.params_spec && typeof d.params_spec === 'object' ? d.params_spec : {};
   return d;
 }
@@ -637,8 +638,18 @@ function renderWarnings(P) {
   if (P) P.missing.forEach(u => w.push(u + ' is a parent of a job on the path, but its job.json was not loaded.'));
   S.cs.forEach(c => {
     const j = c.job && S.jobs[c.job]; if (!j) return;
-    const g = j.output_result_groups.filter(g => c.name.indexOf(g.name) >= 0).sort((a, b) => b.name.length - a.name.length)[0];
-    if (g && isFinite(g.num_items) && g.num_items !== c.rows) w.push(c.name + ' has ' + fmtN(c.rows) + ' rows, but ' + c.job + ' reports ' + fmtN(g.num_items) + ' in ' + g.name + '. The figure uses the job document; check which version this file is.');
+    const base = String(c.name || '').replace(/^.*[\/\\]/, ''), bLow = base.toLowerCase(), fm = /^J\d+_(?:(\d+)_)?(.+)\.(?:cs|npy)$/i.exec(base);
+    let ver = '', g = null;
+    for (const r of j.output_results || []) {
+      const ms = r && Array.isArray(r.metafiles) ? r.metafiles : [], idx = ms.findIndex(m => typeof m === 'string' && m.replace(/^.*[\/\\]/, '').replace(/^>+/, '').toLowerCase() === bLow);
+      if (idx < 0) continue;
+      const rg = outGroup(j, r.group_name) || outGroup(j, r.name); if (!rg) continue;
+      const mm = /^J\d+_(\d+)_/i.exec(ms[idx].replace(/^.*[\/\\]/, '').replace(/^>+/, '')), rv = Array.isArray(r.versions) ? r.versions[idx] : null, vs = typeof rv === 'number' && Number.isInteger(rv) && rv >= 0 ? String(rv) : (typeof rv === 'string' && /^\s*\d+\s*$/.test(rv) ? rv.trim() : '');
+      g = rg; ver = (fm && fm[1]) || (mm && mm[1]) || (r.passthrough || /passthrough/i.test(ms[idx]) || /passthrough/i.test(base) ? '' : (vs ? vs.padStart(3, '0') : String(idx).padStart(3, '0'))); break;
+    }
+    if (!g && fm) { ver = fm[1] || ''; g = outGroup(j, fm[2]) || outGroup(j, fm[2].replace(/^passthrough_|_passthrough$/i, '')); }
+    if (!g) { if (fm) ver = fm[1] || ''; g = j.output_result_groups.filter(x => x && x.name && new RegExp('(?:^|[^a-z0-9]|^J\\d+)' + x.name.replace(/\W/g, '\\$&') + '(?:$|[^a-z0-9])', 'i').test(base)).sort((a, b) => b.name.length - a.name.length)[0]; }
+    if (g && isFinite(g.num_items) && g.num_items !== c.rows) w.push(c.name + ' has ' + fmtN(c.rows) + ' rows, but ' + c.job + ' reports ' + fmtN(g.num_items) + ' in ' + g.name + (ver ? ' (version ' + ver + ')' : '') + '. The figure uses the job document.');
   });
   $('warnings').innerHTML = w.map(t => '<li>' + esc(t) + '</li>').join('');
 }
