@@ -116,6 +116,61 @@ suite('40_export', async ({check, attempt, open, H, allJobs, syn}) => {
     check('label-reset-and-edge', ok, [def12, def13, legCard12, failed16, xmlValid, boxes89.clipped.length, boxes.clipped.length, pairOverlaps, labeled17, fresh17, errs.join(';')].join(' | '));
   });
 
+  const zlib = require('zlib');
+  const readPhys = buf => {
+    if (!buf || buf.length < 33 || buf.slice(1, 4).toString() !== 'PNG') return null;
+    let p = 8, sawIdat = false;
+    while (p + 12 <= buf.length) {
+      const len = buf.readUInt32BE(p), type = buf.slice(p + 4, p + 8).toString('ascii');
+      if (p + 12 + len > buf.length) return null;
+      if (type === 'IDAT') sawIdat = true;
+      if (type === 'pHYs') {
+        if (len !== 9 || sawIdat) return null;
+        const crcGot = buf.readUInt32BE(p + 8 + len), crcExp = zlib.crc32(buf.slice(p + 4, p + 8 + len)) >>> 0;
+        const ppuX = buf.readUInt32BE(p + 8), ppuY = buf.readUInt32BE(p + 12), unit = buf[p + 16];
+        return {ppuX, ppuY, unit, crcOk: crcGot === crcExp, dpi: ppuX * 0.0254};
+      }
+      if (type === 'IEND') break;
+      p += 12 + len;
+    }
+    return null;
+  };
+
+  await attempt('png-phys-dpi', async () => {
+    await p.selectOption('#o-widthMM', '183');
+    await p.selectOption('#o-dpi', '300');
+    const d300 = await h.download('#savePng'), p300 = readPhys(d300.buf);
+    await p.selectOption('#o-dpi', '600');
+    const d600 = await h.download('#savePng'), p600 = readPhys(d600.buf);
+    const ok = !!p300 && p300.unit === 1 && p300.crcOk && p300.ppuX === p300.ppuY && Math.abs(p300.dpi - 300) <= 0.5 &&
+      !!p600 && p600.unit === 1 && p600.crcOk && p600.ppuX === p600.ppuY && Math.abs(p600.dpi - 600) <= 0.5;
+    check('png-phys-dpi', ok, JSON.stringify({p300, p600}));
+  });
+
+  await attempt('png-canvas-limit-guard', async () => {
+    const o2 = await open(), h2 = H(o2.p);
+    try {
+      await h2.example();
+      await o2.p.selectOption('#o-widthMM', '183');
+      await o2.p.check('#o-showSide');
+      await o2.p.fill('#o-fs', '14'); await o2.p.press('#o-fs', 'Tab');
+      await o2.p.selectOption('#o-dpi', '1200');
+      const [dl] = await Promise.all([
+        Promise.race([
+          o2.p.waitForEvent('download', {timeout: 25000}),
+          o2.p.waitForEvent('pageerror', {timeout: 25000}).then(e => { throw e; }),
+        ]),
+        o2.p.click('#savePng'),
+      ]);
+      const fs = require('fs'), buf = fs.readFileSync(await dl.path());
+      const w = buf.readUInt32BE(16), ht = buf.readUInt32BE(20), ph = readPhys(buf);
+      const toastTxt = await h2.text('#toast');
+      const ok = o2.errs.length === 0 && w > 0 && w <= 32767 && ht > 0 && ht <= 32767 && w * ht <= 268435456 &&
+        !!ph && ph.unit === 1 && ph.crcOk && ph.dpi > 900 && ph.dpi < 1200 && /capped/i.test(toastTxt);
+      check('png-canvas-limit-guard', ok, JSON.stringify({w, ht, ph, toastTxt, errs: o2.errs}));
+    } finally { await o2.close(); }
+  });
+
   await attempt('project-open-isolation-and-folder-guard', async () => {
     const fs = require('fs'), os = require('os'), path = require('path');
     // 1. Saved project .json inside a project folder does not wipe newer job.json files on #dirIn

@@ -64,7 +64,8 @@ aside h2:first-child{margin-top:0}
 <main>
 <aside id="side">
   <h2>Data</h2>
-  <div id="drop">Drop local <code>.mrc</code>, <code>.pdb</code>/<code>.cif</code>, FSC <code>.txt</code>/<code>.xml</code>, images, <code>.cs</code> or cryoSPARC <code>job.json</code> folders here</div>
+  <div id="drop">Drop local <code>.mrc</code>, <code>.pdb</code>/<code>.cif</code>, FSC <code>.txt</code>/<code>.xml</code> (or <code>.gz</code>), images, <code>.cs</code> or cryoSPARC <code>job.json</code> folders here</div>
+  <div class="hint" id="dropNote"></div>
   <ul id="warnings"></ul>
   <h2>Jobs</h2>
   <div class="row"><label for="finalSel">Final job</label><select id="finalSel"></select></div>
@@ -121,6 +122,22 @@ const toast = msg => { const t = $('toast'); t.textContent = msg; t.classList.ad
 const parseJson = s => JSON.parse(String(s).replace(/"(?:\\.|[^"\\])*"|[+-]?\b(?:Infinity|NaN)\b/g, m => m[0] === '"' ? m : 'null'));
 const readText = f => f.text ? f.text() : new Promise((r, j) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = j; fr.readAsText(f); });
 const readBuf = (f, n) => (n ? f.slice(0, n) : f).arrayBuffer();
+async function gunzipBuf(f, max) {
+  if (typeof DecompressionStream !== 'function') throw new Error('gzip decompression is not supported in this browser; extract the .gz file first.');
+  const rd = (f.stream ? f.stream() : new Response(f).body).pipeThrough(new DecompressionStream('gzip')).getReader(), ch = [];
+  let len = 0;
+  try {
+    for (;;) {
+      const {value, done} = await rd.read();
+      if (done) break;
+      if (value && value.byteLength) { ch.push(value); len += value.byteLength; if (max && len >= max) { await rd.cancel().catch(() => {}); break; } }
+    }
+  } catch (e) { if (!(max && len >= max)) throw e; }
+  const out = new Uint8Array(max ? Math.min(len, max) : len); let off = 0;
+  for (const c of ch) { const n = Math.min(c.byteLength, out.byteLength - off); if (n <= 0) break; out.set(c.subarray(0, n), off); off += n; }
+  return out.buffer;
+}
+const gunzipText = async f => new TextDecoder().decode(await gunzipBuf(f));
 const readURL = f => new Promise((r, j) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = j; fr.readAsDataURL(f); });
 const imgSize = url => new Promise(r => { const im = new Image(); im.onload = () => r({w: im.naturalWidth, h: im.naturalHeight}); im.onerror = () => r({w: 4, h: 3}); im.src = url; });
 const PT_PER_MM = 72/25.4;
@@ -287,7 +304,7 @@ const fscFreq = (fs, i) => { if (fs.xKind === 'freq') return fs.x[i]; const sc =
 
 /* ---------- parsing: PDB / mmCIF ---------- */
 const WATER_RES = /^(HOH|WAT|DOD|H2O)$/i, BAD_ID = /^(XXXX|0000|\.|\?)$/i;
-const modelStem = name => (name || 'model').replace(/^.*[\/\\]/, '').replace(/\.(pdb|ent|mmcif|cif)$/i, '');
+const modelStem = name => (name || 'model').replace(/^.*[\/\\]/, '').replace(/\.gz$/i, '').replace(/\.(pdb|ent|mmcif|cif)$/i, '');
 function parsePdb(txt, name) {
   let id = '', cc = null, inMod = false, doneMod = false, atoms = 0, bSum = 0, bN = 0;
   const chains = new Set(), res = new Set(), ligs = new Set(), seen = new Set();
@@ -344,7 +361,7 @@ function parseCif(txt, name) {
 }
 
 /* ---------- loading ---------- */
-const warn = [];
+const warn = []; let dropHint = '';
 const hasRealJobs = () => Object.values(S.jobs).some(j => !j.auto);
 function autoGuess(kind, fn) {
   if (kind === 'mrc' && /class_averages|2d/i.test(fn)) return ['class_2D', '2D Classification', 'class2d'];
@@ -378,10 +395,14 @@ function keepRel(rel) {
   if (!fn || /^\./.test(fn)) return 0;
   if (/^J\d+$/i.test(p[0])) return p.length === 2 && fn.toLowerCase() === 'job.json' ? 2 : 0;
   if (p.length === 3) return /^J\d+$/i.test(p[1]) && fn.toLowerCase() === 'job.json' ? 2 : 0;
-  if (p.length === 2) return fn.toLowerCase() === 'job.json' ? 2 : /\.(json|pdb|ent|mmcif|cif|xml|txt|csv|tsv|dat|png|jpe?g|gif|webp)$/i.test(fn) ? 1 : 0;
+  if (p.length === 4) return /^P[\w-]*$/i.test(p[1]) && /^J\d+$/i.test(p[2]) && fn.toLowerCase() === 'job.json' ? 2 : 0;
+  if (p.length === 2) return fn.toLowerCase() === 'job.json' ? 2 : /\.(json|(?:pdb|ent|mmcif|cif|xml|txt|csv|tsv|dat)(?:\.gz)?|png|jpe?g|gif|webp)$/i.test(fn) ? 1 : 0;
   return 0;
 }
-async function loadFiles(list) {
+async function loadFiles(list, opts) {
+  const raw = Array.from(list || []), jobFiles = [], files = [], w0 = warn.length;
+  let jn = 0, n = 0, sup = 0, skippedBin = !!(opts && opts.skippedBin);
+  if (!raw.length && !(opts && opts.hadInput)) return;
   const hadSrv = Object.values(S.jobs).some(j => !j.auto && !j.manual), prevAuto = new Set(Object.keys(S.jobs).filter(u => S.jobs[u].auto));
   let reconciled = hadSrv, batchSrv = 0;
   const reconcileAuto = () => {
@@ -402,8 +423,12 @@ async function loadFiles(list) {
       }
     });
   };
-  const jobFiles = [], files = []; let jn = 0, n = 0;
-  for (const f of Array.from(list || [])) { const rel = relOf(f), k = keepRel(rel); if (k === 2) jobFiles.push(f); else if (k === 1 && (!rel.includes('/') || !(f.size > 33554432))) files.push(f); }
+  for (const f of raw) {
+    const rel = relOf(f), k = keepRel(rel);
+    if (k === 2) jobFiles.push(f);
+    else if (k === 1 && (!rel.includes('/') || !(f.size > 33554432))) files.push(f);
+    else if (k === 0 && /\.(?:mrcs?|map|cs|npy)(?:\.gz)?$/i.test(rel)) skippedBin = true;
+  }
   jobFiles.sort((a, b) => (uidNum(relOf(a).split('/').slice(-2)[0]) || 0) - (uidNum(relOf(b).split('/').slice(-2)[0]) || 0));
   files.sort((a, b) => (/\.json$/i.test(b.name) ? (/job\.json$/i.test(b.name) ? 2 : 1) : 0) - (/\.json$/i.test(a.name) ? (/job\.json$/i.test(a.name) ? 2 : 1) : 0));
   for (let i = 0; i < jobFiles.length; i += 50) {
@@ -423,10 +448,11 @@ async function loadFiles(list) {
     if (jn) { toast('Read ' + jn + ' job' + (jn === 1 ? '' : 's')); if (i + 50 < jobFiles.length) await new Promise(r => setTimeout(r, 0)); }
   }
   for (const f of files) {
-    const name = relOf(f) || f.name, low = name.toLowerCase();
-    if (!/\.json$/.test(low)) reconcileAuto();
+    const name = relOf(f) || f.name, low = name.toLowerCase(), gz = /\.gz$/.test(low), base = gz ? low.slice(0, -3) : low;
+    if (!(!gz && /\.json$/.test(base))) reconcileAuto();
     try {
-      if (/\.json$/.test(low)) {
+      if (!gz && /\.json$/.test(base)) {
+        sup++;
         const obj = parseJson(await readText(f));
         if (obj && obj.app && obj.schemaVersion) {
           if (jobFiles.length || jn || batchSrv) { warn.push('Skipped saved project file ' + f.name + ' while loading job documents (use Open project to load it).'); continue; }
@@ -434,7 +460,8 @@ async function loadFiles(list) {
         }
         const d = parseJobDoc(obj);
         if (d) { if (S.jobs[d.uid] && !S.jobs[d.uid].auto) warn.push(d.uid + ' was loaded twice; the later file was kept.'); S.jobs[d.uid] = d; n++; if (!d.auto && !d.manual) batchSrv++; }
-      } else if (/\.cs$|\.npy$/.test(low)) {
+      } else if (!gz && /\.(cs|npy)$/.test(base)) {
+        sup++;
         const want = !/particle|template|volume|mask|rejected|incomplete|excluded|fail/i.test(f.name);
         let cs = parseCs(await readBuf(f, 131072), want);
         if (!cs) { warn.push(f.name + ' is not a NumPy (.cs) file.'); continue; }
@@ -442,26 +469,30 @@ async function loadFiles(list) {
         const pref = jobPrefix(name), m = !pref && cs.ctf && hasRealJobs() ? Object.values(S.jobs).filter(j => (stageOf(j) === 'Exposure curation' || stageOf(j) === 'CTF estimation') && j.output_result_groups.some(g => g && g.type === 'exposure' && !/rejected|incomplete|excluded|fail/i.test(g.name || '') && g.num_items === cs.rows)) : [];
         const job = !hasRealJobs() ? ensureAuto(pref, 'cs', cs.ctf ? 'exposure_' + f.name : f.name) : (pref || (m.length === 1 ? m[0].uid : pref));
         S.cs = S.cs.filter(c => c.name !== f.name); S.cs.push(cs.ctf ? {name: f.name, job, rows: cs.rows, ctf: cs.ctf} : {name: f.name, job, rows: cs.rows}); n++;
-      } else if (/\.mrcs?$|\.map$/.test(low)) {
-        const h = mrcHeader(await readBuf(f, 1024));
+      } else if (/\.(mrcs?|map)$/.test(base)) {
+        sup++;
+        const h = mrcHeader(gz ? await gunzipBuf(f, 1024) : await readBuf(f, 1024));
         if (!h) { warn.push(f.name + ' has no readable MRC header.'); continue; }
         const pref = jobPrefix(name), job = !hasRealJobs() ? ensureAuto(pref, 'mrc', f.name) : (pref || S.finalUid || '');
         S.maps[job] = Object.assign({name: f.name}, h);
         const aj = S.jobs[job]; if (aj && (aj.auto || aj.manual)) { if (h.apix) aj.params_spec.psize_A = {value: h.apix}; if (h.box) aj.params_spec.box_size_pix = {value: h.box}; }
         n++;
-      } else if (/\.(pdb|ent|mmcif|cif)$/.test(low)) {
-        const txt = await readText(f), pdb = /\.m?m?cif$/.test(low) ? parseCif(txt, f.name) : parsePdb(txt, f.name);
+      } else if (/\.(pdb|ent|mmcif|cif)$/.test(base)) {
+        sup++;
+        const txt = gz ? await gunzipText(f) : await readText(f), pdb = /\.m?m?cif$/.test(base) ? parseCif(txt, f.name) : parsePdb(txt, f.name);
         if (!pdb) { warn.push(f.name + ' has no readable atomic coordinates.'); continue; }
         const prev = S.pdb; S.pdb = pdb;
         if (!S.fit.model || (prev && S.fit.model === prev.id)) S.fit.model = pdb.id;
         if ((S.fit.cc === '' || (prev && prev.cc != null && S.fit.cc === String(prev.cc))) && pdb.cc != null) S.fit.cc = String(pdb.cc);
         n++;
-      } else if (/\.xml$/.test(low) || /\.txt$|\.csv$|\.tsv$|\.dat$/.test(low)) {
-        const txt = await readText(f), fs = /\.xml$/.test(low) ? parseFscXml(txt) : parseFscText(txt);
+      } else if (/\.(xml|txt|csv|tsv|dat)$/.test(base)) {
+        sup++;
+        const txt = gz ? await gunzipText(f) : await readText(f), fs = /\.xml$/.test(base) ? parseFscXml(txt) : parseFscText(txt);
         if (!fs) { warn.push(f.name + ' was not read as an FSC curve.'); continue; }
         const pref = jobPrefix(name); fs.name = f.name; fs.job = !hasRealJobs() ? ensureAuto(pref, 'fsc', f.name) : (pref || '');
         S.fsc = S.fsc.filter(x => x.name !== f.name); S.fsc.push(fs); n++;
-      } else if (/\.(png|jpe?g|gif|webp)$/.test(low)) {
+      } else if (!gz && /\.(png|jpe?g|gif|webp)$/.test(base)) {
+        sup++;
         const url = await readURL(f), sz = await imgSize(url);
         const pref = jobPrefix(name), isFit = !pref && /chimera|fit|model/i.test(f.name);
         const job = isFit ? 'fit' : (!hasRealJobs() ? ensureAuto(pref, 'img', f.name) : (pref || ''));
@@ -470,6 +501,8 @@ async function loadFiles(list) {
     } catch (e) { warn.push(f.name + ': ' + (e && e.message || e)); }
   }
   reconcileAuto();
+  if (!jobFiles.length && !sup && warn.length === w0) warn.push((raw.length === 1 && raw[0].name ? raw[0].name + ': u' : 'U') + 'nsupported file format (expected job.json, .mrc/.map, .pdb/.cif, FSC .txt/.xml, .cs, or PNG/JPEG; .gz supported).');
+  if (jn && skippedBin) dropHint = 'Read job documents — use Add files for specific .mrc maps, .cs files, or nested plots';
   if (jn) { toast('Read ' + jn + ' job' + (jn === 1 ? '' : 's')); n = 0; }
   afterLoad(); if (n) toast('Read ' + n + ' file' + (n === 1 ? '' : 's'));
 }
@@ -576,9 +609,11 @@ function fscPanel(fs, x0, y0, w, h) {
   const legB = g => fsz * 2.55 + (g.rows.length ? g.z * 1.2 + (g.rows.length - 1) * g.lrh + fsz * 0.2 : fsz * 0.2);
   if (h - Tp - legB(leg) < fsz * 4.5 && leg.rows.length > 1) leg = packLeg(Math.max(3.5, (h - Tp - fsz * 7.25) / (leg.rows.length * 1.32)));
   const B = legB(leg), ph = Math.max(fsz * 3, h - Tp - B);
-  const xs = useF ? freq : fs.x, xmax = Math.max(...xs) || 1, ymin = Math.min(0, ...Object.values(fs.cols).flat().map(v => isFinite(v) ? v : 0)), ymax = 1;
+  const xs = useF ? freq : fs.x, xmax = Math.max(...xs) || 1, ymin = Math.max(-0.2, Math.min(0, ...keys.flatMap(k => fs.cols[k]).map(v => Number.isFinite(v) ? v : 0))), ymax = 1;
   const X = v => x0 + L + v / xmax * pw, Y = v => y0 + Tp + (ymax - v) / (ymax - ymin) * ph;
-  let s = '<g class="fsc">';
+  const cid = 'fscClip-' + (fscPanel.seq = (fscPanel.seq || 0) + 1);
+  let s = '<g class="fsc"><defs><clipPath id="' + cid + '"><rect x="' + (x0 + L).toFixed(2) + '" y="' + (y0 + Tp).toFixed(2) + '" width="' + pw.toFixed(2) + '" height="' + ph.toFixed(2) + '"/></clipPath></defs>';
+  if (ymin < -0.01) s += '<line class="fscZero" x1="' + (x0 + L).toFixed(2) + '" x2="' + (x0 + L + pw).toFixed(2) + '" y1="' + Y(0).toFixed(2) + '" y2="' + Y(0).toFixed(2) + '" stroke="#ccc" stroke-width="0.4"/>';
   s += '<rect x="' + (x0 + L).toFixed(2) + '" y="' + (y0 + Tp).toFixed(2) + '" width="' + pw.toFixed(2) + '" height="' + ph.toFixed(2) + '" fill="none" stroke="#000" stroke-width="0.5"/>';
   const bfsz = +(fsz * 0.8).toFixed(2), tk = Math.min(2, fsz * 0.28);
   [0, 0.5, 1].forEach(v => { s += T(x0 + L - Math.max(2.5, fsz * 0.42), Y(v) + fsz * 0.28, String(v), bfsz, ' text-anchor="end"'); });
@@ -611,16 +646,18 @@ function fscPanel(fs, x0, y0, w, h) {
   const yx = x0 + fsz * 0.9, yy = y0 + Tp + ph / 2;
   s += T(yx, yy, 'FSC', btFs, ' text-anchor="middle" transform="rotate(-90 ' + yx.toFixed(2) + ' ' + yy.toFixed(2) + ')"');
   const y143 = Y(0.143); s += '<line x1="' + (x0 + L).toFixed(2) + '" x2="' + (x0 + L + pw).toFixed(2) + '" y1="' + y143.toFixed(2) + '" y2="' + y143.toFixed(2) + '" stroke="#777" stroke-width="0.5" stroke-dasharray="2 2"/>';
+  s += '<g clip-path="url(#' + cid + ')">';
   keys.filter(k => k !== curve).concat(keys.filter(k => k === curve)).forEach(k => {
     const f = fs.cols[k], st = styles[k];
-    const d = f.map((v, j) => (j ? 'L' : 'M') + X(xs[j]).toFixed(2) + ' ' + Y(Math.max(ymin, Math.min(ymax, v))).toFixed(2)).join('');
-    s += '<path d="' + d + '" fill="none" stroke="' + st.col + '" stroke-width="' + st.sw + '"' + (st.dash ? ' stroke-dasharray="' + st.dash + '"' : '') + '/>';
+    const d = f.map((v, j) => (j ? 'L' : 'M') + X(xs[j]).toFixed(2) + ' ' + Y(Number.isFinite(v) ? Math.max(-10, Math.min(10, v)) : 0).toFixed(2)).join('');
+    s += '<path d="' + d + '" fill="none" stroke="' + st.col + '" stroke-width="' + st.sw + '" stroke-linejoin="round"' + (st.dash ? ' stroke-dasharray="' + st.dash + '"' : '') + '/>';
   });
+  s += '</g>';
   const r = fscResolution(fs, curve);
-  if (r.res) { const xr = useF ? (fs.xKind === 'freq' ? r.xc : r.xc / (r.sc.box * r.sc.apix)) : r.xc, lbl = r.res.toFixed(2) + ' Å', lw = estW(lbl, fsz, true);
+  if (r.res) { const xr = useF ? (fs.xKind === 'freq' ? r.xc : r.xc / (r.sc.box * r.sc.apix)) : r.xc, lbl = r.res.toFixed(2) + ' Å', lw = estW(lbl, fsz, true), halo = ' paint-order="stroke" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"';
     s += '<circle cx="' + X(xr).toFixed(2) + '" cy="' + y143.toFixed(2) + '" r="1.5" fill="' + OI[5] + '"/>';
-    s += X(xr) + 3 + lw <= x0 + w - 2 ? T(X(xr) + 3, y143 - 3, lbl, fsz, ' font-weight="bold" class="fscLabel"')
-      : T(Math.max(x0 + L + 2 + lw, Math.min(X(xr) - 3, x0 + w - 2)), y143 - 3, lbl, fsz, ' text-anchor="end" font-weight="bold" class="fscLabel"'); }
+    s += X(xr) + 3 + lw <= x0 + w - 2 ? T(X(xr) + 3, y143 - 3, lbl, fsz, halo + ' font-weight="bold" class="fscLabel"')
+      : T(Math.max(x0 + L + 2 + lw, Math.min(X(xr) - 3, x0 + w - 2)), y143 - 3, lbl, fsz, ' text-anchor="end"' + halo + ' font-weight="bold" class="fscLabel"'); }
   if (leg.rows.length) {
     s += '<g class="fscLegend">';
     const ly0 = y0 + Tp + ph + fsz * 2.55 + leg.z * 0.95;
@@ -641,6 +678,7 @@ function fscPanel(fs, x0, y0, w, h) {
 /* ---------- figure: workflow ---------- */
 /* One card per job on the path to the final job, oldest first, joined by arrows that carry the count that flowed in. */
 function buildFigure() {
+  fscPanel.seq = 0;
   const fs = opt.fs, W = opt.widthMM * PT_PER_MM, pad = 4, gap = fs * 3.2;
   const fit = S.images.filter(im => im.job === 'fit'), hasFit = !!(fit.length || S.fit.cc !== '' || S.fit.model || S.pdb);
   if (!S.finalUid && !hasFit) return null;
@@ -675,7 +713,7 @@ function buildFigure() {
       }
     }
     const textH = lines.length * lh + fs * 0.8;
-    let mh = 0; const mw = cw - tw - 18;
+    let mh = 0; const mw = cw - tw - 24;
     const ims = imgs.map(im => { const h = Math.min(fs * 13, mw * im.h / im.w); mh += h + 4; return {im, h, w: h * im.w / im.h}; });
     if (fscs.length) mh += fs * 14 * fscs.length;
     const h = Math.max(textH, mh + 8);
@@ -698,7 +736,8 @@ function buildFigure() {
   };
   list.forEach(card);
   if (hasFit) {
-    const ims = fit.map(im => { const h = Math.min(fs * 16, cw * 0.45 * im.h / im.w); return {im, h, w: h * im.w / im.h}; }), ftw = fit.length ? cw * 0.5 : cw - 16;
+    const ftw = fit.length ? cw * 0.5 : cw - 16, fmw = cw - ftw - 24, fmx = pad + 12 + ftw + 6;
+    const ims = fit.map(im => { const h = Math.min(fs * 16, fmw * im.h / im.w); return {im, h, w: h * im.w / im.h}; });
     const lines = [['Model fit', fs * 1.05, true]];
     if (S.fit.model) lines.push(['Model: ' + S.fit.model, fs, false]);
     if (S.pdb) {
@@ -713,7 +752,7 @@ function buildFigure() {
     if (list.length) s += '<line x1="' + ax + '" x2="' + ax + '" y1="' + (y - gap + 2).toFixed(2) + '" y2="' + (y - 6).toFixed(2) + '" stroke="#000" stroke-width="0.75"/><path d="M' + (ax - 3) + ' ' + (y - 7).toFixed(2) + 'L' + ax + ' ' + (y - 2).toFixed(2) + 'L' + (ax + 3) + ' ' + (y - 7).toFixed(2) + 'Z"/>';
     s += '<g class="card" data-job="fit"><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="' + cw + '" height="' + h.toFixed(2) + '" rx="4" fill="#fff" stroke="#000" stroke-width="0.5"/><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="5" height="' + h.toFixed(2) + '" fill="' + STAGE_COL['Model fit'] + '"/>';
     let ty = y + fs * 0.6; lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, ftw, b), z, b ? ' font-weight="bold"' : ''); });
-    let my = y + 4; ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + (pad + cw * 0.55).toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
+    let my = y + 4; ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + fmx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
     s += '</g>'; y += h + gap;
   }
   const hidden = Object.keys(S.jobs).length - P.jobs.length;
@@ -772,6 +811,7 @@ function renderImages() {
 function render() {
   const fig = buildFigure();
   renderWarnings(fig && fig.P); renderJobs(fig && fig.P); renderFsc(); renderImages();
+  $('dropNote').textContent = dropHint;
   $('fitModel').value = S.fit.model; $('fitCC').value = S.fit.cc; $('fitNote').value = S.fit.note;
   $('pdbNote').textContent = S.pdb ? S.pdb.name + ' · ' + S.pdb.chains.length + ' chain' + (S.pdb.chains.length === 1 ? '' : 's') + ', ' + fmtN(S.pdb.residues) + ' residues, ' + fmtN(S.pdb.atoms) + ' non-H atoms' : '';
   $('o-widthMM').value = String(opt.widthMM); $('o-fs').value = opt.fs; $('o-showSide').checked = opt.showSide; $('o-showParams').checked = opt.showParams; $('o-fscMainOnly').checked = opt.fscMainOnly; $('o-dpi').value = String(opt.dpi);
@@ -781,13 +821,48 @@ function render() {
 }
 
 /* ---------- export ---------- */
-function download(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
+function download(name, blob) { if (!blob) return; const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
 const baseName = () => 'cryoem-workflow-' + (S.finalUid || 'figure');
 function saveSvg() { const f = buildFigure(); if (!f) return toast('Nothing to save yet'); download(baseName() + '.svg', new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n' + f.svg], {type: 'image/svg+xml'})); }
+function crc32(u8) { let c = -1; for (let i = 0; i < u8.length; i++) { c ^= u8[i]; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xEDB88320 & -(c & 1)); } return (c ^ -1) >>> 0; }
+async function pngPhys(blob, dpi) {
+  const src = new Uint8Array(await blob.arrayBuffer());
+  if (src.length < 33 || src[0] !== 0x89 || src[1] !== 0x50) return blob;
+  const dv0 = new DataView(src.buffer, src.byteOffset, src.byteLength), ins = 20 + dv0.getUint32(8, false);
+  if (ins > src.length) return blob;
+  const ppu = Math.max(1, Math.round(dpi / 0.0254)), ch = new Uint8Array(21), dv = new DataView(ch.buffer);
+  dv.setUint32(0, 9, false); ch.set([0x70, 0x48, 0x59, 0x73], 4);
+  dv.setUint32(8, ppu, false); dv.setUint32(12, ppu, false); ch[16] = 1;
+  dv.setUint32(17, crc32(ch.subarray(4, 17)), false);
+  let p = 8, rm0 = -1, rm1 = -1;
+  while (p + 12 <= src.length) {
+    const l = dv0.getUint32(p, false), t = String.fromCharCode(src[p + 4], src[p + 5], src[p + 6], src[p + 7]);
+    if (t === 'IDAT' || t === 'IEND') break;
+    if (t === 'pHYs') { rm0 = p; rm1 = p + 12 + l; break; }
+    p += 12 + l;
+  }
+  const a = rm0 >= 0 ? src.subarray(0, rm0) : src.subarray(0, ins), b = rm0 >= 0 ? src.subarray(rm1) : src.subarray(ins);
+  return new Blob([a, ch, b], {type: 'image/png'});
+}
 function savePng() {
   const f = buildFigure(); if (!f) return toast('Nothing to save yet');
-  const k = opt.dpi / 72, cv = document.createElement('canvas'); cv.width = Math.round(f.W * k); cv.height = Math.round(f.H * k);
-  const im = new Image(); im.onload = () => { const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(im, 0, 0, cv.width, cv.height); cv.toBlob(b => download(baseName() + '-' + opt.dpi + 'dpi.png', b), 'image/png'); };
+  const reqK = opt.dpi / 72, maxK = Math.min(32767 / f.W, 32767 / f.H, Math.sqrt(268000000 / (f.W * f.H)));
+  const capped = reqK > maxK, k = Math.min(reqK, maxK), effDpi = capped ? Math.max(1, Math.round(k * 72)) : opt.dpi;
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, capped ? Math.floor(f.W * k) : Math.round(f.W * k));
+  cv.height = Math.max(1, capped ? Math.floor(f.H * k) : Math.round(f.H * k));
+  const im = new Image();
+  im.onload = () => {
+    const c = cv.getContext('2d');
+    if (!c) return toast('PNG export exceeded browser canvas limit — use 300/600 dpi or Save SVG');
+    c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(im, 0, 0, cv.width, cv.height);
+    cv.toBlob(async b => {
+      if (!b) return toast('PNG export exceeded browser canvas limit — use 300/600 dpi or Save SVG');
+      if (capped) toast('PNG capped at ' + effDpi + ' dpi to fit browser canvas limit');
+      download(baseName() + '-' + effDpi + 'dpi.png', await pngPhys(b, effDpi));
+    }, 'image/png');
+  };
+  im.onerror = () => toast('Could not rasterize SVG for PNG export');
   im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(f.svg);
 }
 /* ---------- projects ---------- */
@@ -795,7 +870,7 @@ const APP = 'Cryo-EM Processing Bench', SCHEMA = 1;
 function projectJson() { return {app: APP, schemaVersion: SCHEMA, savedAt: new Date().toISOString(), opt: Object.assign({}, opt), jobs: S.jobs, labels: Object.assign({}, S.labels), cs: S.cs, maps: S.maps, fsc: S.fsc, images: S.images, pdb: S.pdb, fit: S.fit, finalUid: S.finalUid, fscUser: S.fscUser}; }
 function openProject(o) {
   if (!o || o.app !== APP) { warn.push('This .json is not a ' + APP + ' project.'); return; }
-  warn.length = 0;
+  warn.length = 0; dropHint = '';
   const n = blank(); ['cs', 'maps', 'fsc', 'images', 'pdb', 'finalUid'].forEach(k => { if (o[k] !== undefined) n[k] = o[k]; });
   if (o.fit) n.fit = Object.assign(n.fit, o.fit); if (o.fscUser) n.fscUser = Object.assign(n.fscUser, o.fscUser);
   if (o.labels && typeof o.labels === 'object' && !Array.isArray(o.labels)) { n.labels = {}; Object.keys(o.labels).forEach(k => { if (/^J\d+$/.test(k) && typeof o.labels[k] === 'string' && o.labels[k].trim()) n.labels[k] = o.labels[k].trim(); }); }
@@ -807,7 +882,7 @@ function openProject(o) {
 /* Synthetic, the same set as tests/data/synth (gen_synth.py). Invented numbers, no real dataset. */
 const EXAMPLE_JOBS = [{"project_uid":"P1","uid":"J1","uid_num":1,"type":"import_movies","title":"Import Movies","status":"completed","created_at":"2026-10-01T09:00:00Z","parents":[],"input_slot_groups":[],"output_result_groups":[{"uid":"J1-G1","name":"imported_movies","title":"Imported Movies","type":"exposure","num_items":4812,"passthrough":false}],"params_spec":{"psize_A":{"value":0.53},"accel_kv":{"value":300},"cs_mm":{"value":2.7},"total_dose_e_per_A2":{"value":50}}},{"project_uid":"P1","uid":"J2","uid_num":2,"type":"patch_motion_correction_multi","title":"Patch Motion Correction","status":"completed","created_at":"2026-10-02T09:00:00Z","parents":["J1"],"input_slot_groups":[{"name":"movies","type":"exposure","connections":[{"job_uid":"J1","group_name":"imported_movies","type":"exposure"}]}],"output_result_groups":[{"uid":"J2-G1","name":"micrographs","title":"Micrographs","type":"exposure","num_items":4812,"passthrough":false},{"uid":"J2-G2","name":"micrographs_incomplete","title":"Micrographs Incomplete","type":"exposure","num_items":0,"passthrough":false}],"params_spec":{"output_fcrop_factor":{"value":0.5}}},{"project_uid":"P1","uid":"J3","uid_num":3,"type":"patch_ctf_estimation_multi","title":"Patch CTF Estimation","status":"completed","created_at":"2026-10-02T09:00:00Z","parents":["J2"],"input_slot_groups":[{"name":"exposures","type":"exposure","connections":[{"job_uid":"J2","group_name":"micrographs","type":"exposure"}]}],"output_result_groups":[{"uid":"J3-G1","name":"exposures","title":"Exposures","type":"exposure","num_items":4812,"passthrough":false}],"params_spec":{}},{"project_uid":"P1","uid":"J4","uid_num":4,"type":"curate_exposures_v2","title":"Manually Curate Exposures","status":"completed","created_at":"2026-10-03T09:00:00Z","parents":["J3"],"input_slot_groups":[{"name":"exposures","type":"exposure","connections":[{"job_uid":"J3","group_name":"exposures","type":"exposure"}]}],"output_result_groups":[{"uid":"J4-G1","name":"exposures_accepted","title":"Exposures Accepted","type":"exposure","num_items":4390,"passthrough":false},{"uid":"J4-G2","name":"exposures_rejected","title":"Exposures Rejected","type":"exposure","num_items":422,"passthrough":false}],"params_spec":{}},{"project_uid":"P1","uid":"J5","uid_num":5,"type":"blob_picker_gpu","title":"Blob Picker","status":"completed","created_at":"2026-10-03T09:00:00Z","parents":["J4"],"input_slot_groups":[{"name":"micrographs","type":"exposure","connections":[{"job_uid":"J4","group_name":"exposures_accepted","type":"exposure"}]}],"output_result_groups":[{"uid":"J5-G1","name":"particles","title":"Particles","type":"particle","num_items":1902334,"passthrough":false},{"uid":"J5-G2","name":"micrographs","title":"Micrographs","type":"exposure","num_items":4390,"passthrough":false}],"params_spec":{"diameter":{"value":90},"diameter_max":{"value":140}}},{"project_uid":"P1","uid":"J6","uid_num":6,"type":"extract_micrographs_multi","title":"Extract From Micrographs","status":"completed","created_at":"2026-10-04T09:00:00Z","parents":["J5"],"input_slot_groups":[{"name":"micrographs","type":"exposure","connections":[{"job_uid":"J5","group_name":"micrographs","type":"exposure"}]},{"name":"particles","type":"particle","connections":[{"job_uid":"J5","group_name":"particles","type":"particle"}]}],"output_result_groups":[{"uid":"J6-G1","name":"particles","title":"Particles","type":"particle","num_items":1744210,"passthrough":false},{"uid":"J6-G2","name":"micrographs","title":"Micrographs","type":"exposure","num_items":4390,"passthrough":false}],"params_spec":{"box_size_pix":{"value":256}}},{"project_uid":"P1","uid":"J7","uid_num":7,"type":"class_2D_new","title":"2D Classification","status":"completed","created_at":"2026-10-04T09:00:00Z","parents":["J6"],"input_slot_groups":[{"name":"particles","type":"particle","connections":[{"job_uid":"J6","group_name":"particles","type":"particle"}]}],"output_result_groups":[{"uid":"J7-G1","name":"particles","title":"Particles","type":"particle","num_items":1744210,"passthrough":false},{"uid":"J7-G2","name":"class_averages","title":"Class Averages","type":"template","num_items":100,"passthrough":false}],"params_spec":{"class2D_K":{"value":100}}},{"project_uid":"P1","uid":"J8","uid_num":8,"type":"select_2D","title":"Select 2D Classes","status":"completed","created_at":"2026-10-05T09:00:00Z","parents":["J7"],"input_slot_groups":[{"name":"particles","type":"particle","connections":[{"job_uid":"J7","group_name":"particles","type":"particle"}]},{"name":"templates","type":"template","connections":[{"job_uid":"J7","group_name":"class_averages","type":"template"}]}],"output_result_groups":[{"uid":"J8-G1","name":"particles_selected","title":"Particles Selected","type":"particle","num_items":912455,"passthrough":false},{"uid":"J8-G2","name":"particles_excluded","title":"Particles Excluded","type":"particle","num_items":831755,"passthrough":false},{"uid":"J8-G3","name":"templates_selected","title":"Templates Selected","type":"template","num_items":31,"passthrough":false},{"uid":"J8-G4","name":"templates_excluded","title":"Templates Excluded","type":"template","num_items":69,"passthrough":false}],"params_spec":{}},{"project_uid":"P1","uid":"J9","uid_num":9,"type":"homo_abinit","title":"Ab-Initio Reconstruction","status":"completed","created_at":"2026-10-05T09:00:00Z","parents":["J8"],"input_slot_groups":[{"name":"particles","type":"particle","connections":[{"job_uid":"J8","group_name":"particles_selected","type":"particle"}]}],"output_result_groups":[{"uid":"J9-G1","name":"particles_class_0","title":"Particles Class 0","type":"particle","num_items":401233,"passthrough":false},{"uid":"J9-G2","name":"particles_class_1","title":"Particles Class 1","type":"particle","num_items":288112,"passthrough":false},{"uid":"J9-G3","name":"particles_class_2","title":"Particles Class 2","type":"particle","num_items":223110,"passthrough":false},{"uid":"J9-G4","name":"volume_class_0","title":"Volume Class 0","type":"volume","num_items":1,"passthrough":false},{"uid":"J9-G5","name":"volume_class_1","title":"Volume Class 1","type":"volume","num_items":1,"passthrough":false},{"uid":"J9-G6","name":"volume_class_2","title":"Volume Class 2","type":"volume","num_items":1,"passthrough":false}],"params_spec":{"abinit_K":{"value":3}}},{"project_uid":"P1","uid":"J10","uid_num":10,"type":"hetero_refine","title":"Heterogeneous Refinement","status":"completed","created_at":"2026-10-06T09:00:00Z","parents":["J8","J9"],"input_slot_groups":[{"name":"particles","type":"particle","connections":[{"job_uid":"J8","group_name":"particles_selected","type":"particle"}]},{"name":"volume","type":"volume","connections":[{"job_uid":"J9","group_name":"volume_class_0","type":"volume"},{"job_uid":"J9","group_name":"volume_class_1","type":"volume"},{"job_uid":"J9","group_name":"volume_class_2","type":"volume"}]}],"output_result_groups":[{"uid":"J10-G1","name":"particles_class_0","title":"Particles Class 0","type":"particle","num_items":512004,"passthrough":false},{"uid":"J10-G2","name":"particles_class_1","title":"Particles Class 1","type":"particle","num_items":220300,"passthrough":false},{"uid":"J10-G3","name":"particles_class_2","title":"Particles Class 2","type":"particle","num_items":180151,"passthrough":false},{"uid":"J10-G4","name":"volume_class_0","title":"Volume Class 0","type":"volume","num_items":1,"passthrough":false}],"params_spec":{}},{"project_uid":"P1","uid":"J11","uid_num":11,"type":"nonuniform_refine_new","title":"Non-uniform Refinement","status":"completed","created_at":"2026-10-06T09:00:00Z","parents":["J10"],"input_slot_groups":[{"name":"particles","type":"particle","connections":[{"job_uid":"J10","group_name":"particles_class_0","type":"particle"}]},{"name":"volume","type":"volume","connections":[{"job_uid":"J10","group_name":"volume_class_0","type":"volume"}]}],"output_result_groups":[{"uid":"J11-G1","name":"particles","title":"Particles","type":"particle","num_items":512004,"passthrough":false},{"uid":"J11-G2","name":"volume","title":"Volume","type":"volume","num_items":1,"passthrough":false}],"params_spec":{"refine_symmetry":{"value":"C2"}}},{"project_uid":"P1","uid":"J12","uid_num":12,"type":"ctf_refine_global","title":"Global CTF Refinement","status":"completed","created_at":"2026-10-07T09:00:00Z","parents":["J11"],"input_slot_groups":[{"name":"particles","type":"particle","connections":[{"job_uid":"J11","group_name":"particles","type":"particle"}]},{"name":"volume","type":"volume","connections":[{"job_uid":"J11","group_name":"volume","type":"volume"}]}],"output_result_groups":[{"uid":"J12-G1","name":"particles","title":"Particles","type":"particle","num_items":512004,"passthrough":false}],"params_spec":{}},{"project_uid":"P1","uid":"J13","uid_num":13,"type":"nonuniform_refine_new","title":"Non-uniform Refinement","status":"completed","created_at":"2026-10-07T09:00:00Z","parents":["J11","J12"],"input_slot_groups":[{"name":"particles","type":"particle","connections":[{"job_uid":"J12","group_name":"particles","type":"particle"}]},{"name":"volume","type":"volume","connections":[{"job_uid":"J11","group_name":"volume","type":"volume"}]}],"output_result_groups":[{"uid":"J13-G1","name":"particles","title":"Particles","type":"particle","num_items":512004,"passthrough":false},{"uid":"J13-G2","name":"volume","title":"Volume","type":"volume","num_items":1,"passthrough":false}],"params_spec":{"refine_symmetry":{"value":"C2"},"refine_ctf_global":{"value":true}}},{"project_uid":"P1","uid":"J14","uid_num":14,"type":"sharpen","title":"Sharpening Tools","status":"completed","created_at":"2026-10-08T09:00:00Z","parents":["J13"],"input_slot_groups":[{"name":"volume","type":"volume","connections":[{"job_uid":"J13","group_name":"volume","type":"volume"}]}],"output_result_groups":[{"uid":"J14-G1","name":"volume","title":"Volume","type":"volume","num_items":1,"passthrough":false}],"params_spec":{"sharpen_bfactor":{"value":-85}}},{"project_uid":"P1","uid":"J15","uid_num":15,"type":"class_2D_new","title":"2D Classification","status":"completed","created_at":"2026-10-08T09:00:00Z","parents":["J6"],"input_slot_groups":[{"name":"particles","type":"particle","connections":[{"job_uid":"J6","group_name":"particles","type":"particle"}]}],"output_result_groups":[{"uid":"J15-G1","name":"particles","title":"Particles","type":"particle","num_items":1744210,"passthrough":false},{"uid":"J15-G2","name":"class_averages","title":"Class Averages","type":"template","num_items":50,"passthrough":false}],"params_spec":{}},{"project_uid":"P1","uid":"J16","uid_num":16,"type":"homo_refine_new","title":"Homogeneous Refinement","status":"failed","created_at":"2026-10-09T09:00:00Z","parents":["J10"],"input_slot_groups":[{"name":"particles","type":"particle","connections":[{"job_uid":"J10","group_name":"particles_class_1","type":"particle"}]},{"name":"volume","type":"volume","connections":[{"job_uid":"J10","group_name":"volume_class_0","type":"volume"}]}],"output_result_groups":[{"uid":"J16-G1","name":"particles","title":"Particles","type":"particle","num_items":220300,"passthrough":false},{"uid":"J16-G2","name":"volume","title":"Volume","type":"volume","num_items":1,"passthrough":false}],"params_spec":{}}];
 function loadExample() {
-  S = blank(); warn.length = 0;
+  S = blank(); warn.length = 0; dropHint = '';
   EXAMPLE_JOBS.forEach(d => { const j = parseJobDoc(d); if (j) S.jobs[j.uid] = j; });
   const BOX = 64, APIX = 1.06, L = Math.log(1 / 0.143 - 1), x = [], cols = {};
   for (let k = 0; k <= BOX / 2; k++) x.push(k);
@@ -823,7 +898,7 @@ $('exampleBtn').onclick = loadExample;
 $('fileIn').onchange = e => { loadFiles(e.target.files); e.target.value = ''; };
 $('dirIn').onchange = e => { loadFiles(e.target.files); e.target.value = ''; };
 $('projOpen').onchange = e => { loadFiles(e.target.files); e.target.value = ''; };
-$('clearBtn').onclick = () => { S = blank(); warn.length = 0; $('stepTitle').value = $('stepCount').value = $('stepParams').value = ''; render(); };
+$('clearBtn').onclick = () => { S = blank(); warn.length = 0; dropHint = ''; $('stepTitle').value = $('stepCount').value = $('stepParams').value = ''; render(); };
 $('projSave').onclick = () => { if (!buildFigure()) return toast('Nothing to export yet'); download('cryoem-project-' + (S.finalUid || 'untitled') + '.json', new Blob([JSON.stringify(projectJson())], {type: 'application/json'})); };
 $('saveSvg').onclick = saveSvg; $('savePng').onclick = savePng;
 $('finalSel').onchange = e => { S.finalUid = e.target.value; render(); };
@@ -877,11 +952,11 @@ const dz = $('drop');
 ['dragenter', 'dragover'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); dz.classList.add('over'); }));
 ['dragleave', 'drop'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); if (t === 'drop' || e.target === dz) dz.classList.remove('over'); }));
 document.addEventListener('drop', async e => {
-  const items = e.dataTransfer && e.dataTransfer.items, out = [];
+  const items = e.dataTransfer && e.dataTransfer.items, out = []; let skippedBin = false;
   const walk = (en, path) => new Promise(res => { const rel = path + en.name, d = path ? path.split('/').length - 1 : 0;
-    if (en.isFile) { if (d && !keepRel(rel)) return res(); en.file(f => { if (path) { try { Object.defineProperty(f, 'webkitRelativePath', {value: rel}); } catch (x) { f._rel = rel; } } out.push(f); res(); }, () => res()); }
-    else if (en.isDirectory && (d === 0 || (d === 1 && !/^J\d+$/i.test(path.split('/')[0]) && /^J\d+$/i.test(en.name)))) { const rd = en.createReader(), all = []; const next = () => rd.readEntries(es => { if (!es.length) Promise.all(all.map(c => walk(c, rel + '/'))).then(res); else { all.push(...es); next(); } }, () => res()); next(); } else res(); });
-  if (items && items.length && items[0].webkitGetAsEntry) { await Promise.all(Array.from(items).map(it => it.webkitGetAsEntry()).filter(Boolean).map(en => walk(en, ''))); loadFiles(out); }
+    if (en.isFile) { if (d && !keepRel(rel)) { if (/\.(?:mrcs?|map|cs|npy)(?:\.gz)?$/i.test(rel)) skippedBin = true; return res(); } en.file(f => { if (path) { try { Object.defineProperty(f, 'webkitRelativePath', {value: rel}); } catch (x) { f._rel = rel; } } out.push(f); res(); }, () => res()); }
+    else if (en.isDirectory && (d === 0 || (d === 1 && !/^J\d+$/i.test(path.split('/')[0]) && (/^J\d+$/i.test(en.name) || /^P[\w-]*$/i.test(en.name))) || (d === 2 && !/^J\d+$/i.test(path.split('/')[0]) && /^P[\w-]*$/i.test(path.split('/')[1]) && !/^J\d+$/i.test(path.split('/')[1]) && /^J\d+$/i.test(en.name)))) { const rd = en.createReader(), all = []; const next = () => rd.readEntries(es => { if (!es.length) Promise.all(all.map(c => walk(c, rel + '/'))).then(res); else { all.push(...es); next(); } }, () => res()); next(); } else res(); });
+  if (items && items.length && items[0].webkitGetAsEntry) { await Promise.all(Array.from(items).map(it => it.webkitGetAsEntry()).filter(Boolean).map(en => walk(en, ''))); loadFiles(out, {hadInput: items.length > 0, skippedBin}); }
   else loadFiles(e.dataTransfer.files);
 });
 render();
