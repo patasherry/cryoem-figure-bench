@@ -171,5 +171,95 @@ suite('40_export', async ({check, attempt, open, H, allJobs, syn}) => {
     } finally { await o2.close(); }
   });
 
+  await attempt('project-open-isolation-and-folder-guard', async () => {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    // 1. Saved project .json inside a project folder does not wipe newer job.json files on #dirIn
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cfb-projguard-'));
+    let folderJobs = [], folderFin = '', folderWarns = [];
+    try {
+      const pDir = path.join(tmp, 'P9');
+      const mkJob = (uid, n, type, title, par) => ({
+        project_uid: 'P9', uid, uid_num: n, type, title, status: 'completed',
+        parents: par ? [par] : [], input_slot_groups: par ? [{name: 'particles', type: 'particle', connections: [{job_uid: par, group_name: 'particles', type: 'particle'}]}] : [],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 100000 - n * 1000, passthrough: false}], params_spec: {}
+      });
+      const j1 = mkJob('J1', 1, 'import_movies', 'Import', null);
+      const j18 = mkJob('J18', 18, 'nonuniform_refine_new', 'Refine 18', 'J1');
+      const j22 = mkJob('J22', 22, 'nonuniform_refine_new', 'Refine 22', 'J18');
+      for (const j of [j1, j18]) { const d = path.join(pDir, j.uid); fs.mkdirSync(d, {recursive: true}); fs.writeFileSync(path.join(d, 'job.json'), JSON.stringify(j)); }
+
+      const oSub = await open(), hSub = H(oSub.p);
+      try {
+        await oSub.p.setInputFiles('#dirIn', pDir);
+        await oSub.p.waitForTimeout(250);
+        const oldProj = await hSub.download('#projSave');
+        fs.writeFileSync(path.join(pDir, 'cryoem-project-J18.json'), oldProj.buf);
+        const d22 = path.join(pDir, 'J22'); fs.mkdirSync(d22, {recursive: true}); fs.writeFileSync(path.join(d22, 'job.json'), JSON.stringify(j22));
+
+        await oSub.p.click('#clearBtn');
+        await oSub.p.setInputFiles('#dirIn', pDir);
+        await oSub.p.waitForTimeout(300);
+        folderJobs = await oSub.p.$$eval('#jobList li', ls => ls.map(l => l.dataset.job));
+        folderFin = await oSub.p.$eval('#finalSel', s => s.value);
+        folderWarns = await hSub.warnings();
+      } finally { await oSub.close(); }
+    } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
+
+    // 2. Build a colleague's 89 mm / 300 dpi XML-FSC project JSON
+    let colleagueBuf;
+    const oCol = await open(), hCol = H(oCol.p);
+    try {
+      await oCol.p.selectOption('#o-widthMM', '89');
+      await oCol.p.selectOption('#o-dpi', '300');
+      await hCol.loadFiles(allJobs().concat([syn('J13_fsc_corrected.xml')]));
+      colleagueBuf = (await hCol.download('#projSave')).buf;
+    } finally { await oCol.close(); }
+
+    // 3. Recipient sets 183 mm / 1200 dpi, triggers persistent warn + wave-number placeholders, then clicks #clearBtn and #projOpen
+    const oRec = await open(), hRec = H(oRec.p);
+    let clearState, openState;
+    try {
+      await oRec.p.selectOption('#o-widthMM', '183');
+      await oRec.p.selectOption('#o-dpi', '1200');
+      await hRec.loadFiles(allJobs().concat([syn('J4_000_exposures_accepted.cs'), syn('J13_map_sharp.mrc'), syn('J13_fsc.txt')]));
+      await oRec.p.setInputFiles('#fileIn', {name: 'J2_fake.cs', mimeType: 'application/octet-stream', buffer: Buffer.from('not-npy')});
+      await oRec.p.waitForTimeout(200);
+      const prePhBox = await oRec.p.$eval('#fscBox', e => e.placeholder);
+      const preWarns = await hRec.warnings();
+
+      await oRec.p.click('#clearBtn');
+      clearState = await oRec.p.evaluate(() => ({
+        phBox: document.getElementById('fscBox').placeholder,
+        phApix: document.getElementById('fscApix').placeholder,
+        warns: document.querySelectorAll('#warnings li').length,
+      }));
+
+      await hRec.loadFiles(allJobs().concat([syn('J4_000_exposures_accepted.cs'), syn('J13_map_sharp.mrc'), syn('J13_fsc.txt')]));
+      await oRec.p.setInputFiles('#fileIn', {name: 'J2_fake.cs', mimeType: 'application/octet-stream', buffer: Buffer.from('not-npy')});
+      await oRec.p.waitForTimeout(200);
+      await oRec.p.setInputFiles('#projOpen', {name: 'colleague.json', mimeType: 'application/json', buffer: colleagueBuf});
+      await oRec.p.waitForTimeout(250);
+      openState = await oRec.p.evaluate(() => ({
+        phBox: document.getElementById('fscBox').placeholder,
+        phApix: document.getElementById('fscApix').placeholder,
+        warns: Array.from(document.querySelectorAll('#warnings li')).map(l => l.textContent),
+        uiWidth: document.getElementById('o-widthMM').value,
+        uiDpi: document.getElementById('o-dpi').value,
+        savedOpt: JSON.parse(localStorage.getItem('cfb-opt') || '{}'),
+      }));
+      openState.prePhBox = prePhBox;
+      openState.preWarns = preWarns.length;
+    } finally { await oRec.close(); }
+
+    const ok = JSON.stringify(folderJobs) === JSON.stringify(['J1', 'J18', 'J22']) && folderFin === 'J22' &&
+      folderWarns.some(w => w.includes('cryoem-project-J18.json')) &&
+      openState.prePhBox === '64' && openState.preWarns >= 1 &&
+      clearState.phBox === '' && clearState.phApix === '' && clearState.warns === 0 &&
+      openState.phBox === '' && openState.phApix === '' && openState.warns.length === 0 &&
+      openState.uiWidth === '89' && openState.uiDpi === '300' &&
+      openState.savedOpt.widthMM === 183 && openState.savedOpt.dpi === 1200;
+    check('project-open-isolation-and-folder-guard', ok, JSON.stringify({folderJobs, folderFin, folderWarns, clearState, openState}));
+  });
+
   await close();
 });

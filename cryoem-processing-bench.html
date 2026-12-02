@@ -403,6 +403,26 @@ async function loadFiles(list, opts) {
   const raw = Array.from(list || []), jobFiles = [], files = [], w0 = warn.length;
   let jn = 0, n = 0, sup = 0, skippedBin = !!(opts && opts.skippedBin);
   if (!raw.length && !(opts && opts.hadInput)) return;
+  const hadSrv = Object.values(S.jobs).some(j => !j.auto && !j.manual), prevAuto = new Set(Object.keys(S.jobs).filter(u => S.jobs[u].auto));
+  let reconciled = hadSrv, batchSrv = 0;
+  const reconcileAuto = () => {
+    if (reconciled || !Object.values(S.jobs).some(j => !j.auto && !j.manual)) return;
+    reconciled = true;
+    prevAuto.forEach(u => { if (S.jobs[u] && S.jobs[u].auto) delete S.jobs[u]; });
+    if (prevAuto.has(S.finalUid)) S.finalUid = '';
+    if (prevAuto.has(S.cur) && !S.jobs[S.cur]) S.cur = '';
+    Object.keys(S.maps).forEach(k => {
+      if (prevAuto.has(k) && !jobPrefix(S.maps[k].name)) { const m = S.maps[k]; delete S.maps[k]; if (!S.maps['']) S.maps[''] = m; }
+    });
+    S.fsc.forEach(fs => { if (prevAuto.has(fs.job) && !jobPrefix(fs.name)) fs.job = ''; });
+    S.images.forEach(im => { if (prevAuto.has(im.job) && !jobPrefix(im.name)) im.job = ''; });
+    S.cs.forEach(c => {
+      if ((prevAuto.has(c.job) && !jobPrefix(c.name)) || (c.job && !S.jobs[c.job])) {
+        const m = !jobPrefix(c.name) && c.ctf ? Object.values(S.jobs).filter(j => (stageOf(j) === 'Exposure curation' || stageOf(j) === 'CTF estimation') && j.output_result_groups.some(g => g && g.type === 'exposure' && !/rejected|incomplete|excluded|fail/i.test(g.name || '') && g.num_items === c.rows)) : [];
+        c.job = m.length === 1 ? m[0].uid : null;
+      }
+    });
+  };
   for (const f of raw) {
     const rel = relOf(f), k = keepRel(rel);
     if (k === 2) jobFiles.push(f);
@@ -410,29 +430,36 @@ async function loadFiles(list, opts) {
     else if (k === 0 && /\.(?:mrcs?|map|cs|npy)(?:\.gz)?$/i.test(rel)) skippedBin = true;
   }
   jobFiles.sort((a, b) => (uidNum(relOf(a).split('/').slice(-2)[0]) || 0) - (uidNum(relOf(b).split('/').slice(-2)[0]) || 0));
-  files.sort((a, b) => (/\.json$/i.test(b.name) ? 1 : 0) - (/\.json$/i.test(a.name) ? 1 : 0));
+  files.sort((a, b) => (/\.json$/i.test(b.name) ? (/job\.json$/i.test(b.name) ? 2 : 1) : 0) - (/\.json$/i.test(a.name) ? (/job\.json$/i.test(a.name) ? 2 : 1) : 0));
   for (let i = 0; i < jobFiles.length; i += 50) {
     const b = jobFiles.slice(i, i + 50), txts = await Promise.all(b.map(f => readText(f).catch(e => { warn.push(f.name + ': ' + (e && e.message || e)); return null; })));
     for (let k = 0; k < txts.length; k++) {
       if (txts[k] == null) continue;
       try {
         const obj = parseJson(txts[k]);
-        if (obj && obj.app && obj.schemaVersion) { openProject(obj); n++; continue; }
+        if (obj && obj.app && obj.schemaVersion) {
+          if (jobFiles.length > 1 || batchSrv) { warn.push('Skipped saved project file ' + b[k].name + ' while loading job documents (use Open project to load it).'); continue; }
+          openProject(obj); n++; continue;
+        }
         const d = parseJobDoc(obj);
-        if (d) { if (S.jobs[d.uid] && !S.jobs[d.uid].auto) warn.push(d.uid + ' was loaded twice; the later file was kept.'); S.jobs[d.uid] = d; jn++; }
+        if (d) { if (S.jobs[d.uid] && !S.jobs[d.uid].auto) warn.push(d.uid + ' was loaded twice; the later file was kept.'); S.jobs[d.uid] = d; jn++; if (!d.auto && !d.manual) batchSrv++; }
       } catch (e) { warn.push(b[k].name + ': ' + (e && e.message || e)); }
     }
     if (jn) { toast('Read ' + jn + ' job' + (jn === 1 ? '' : 's')); if (i + 50 < jobFiles.length) await new Promise(r => setTimeout(r, 0)); }
   }
   for (const f of files) {
     const name = relOf(f) || f.name, low = name.toLowerCase(), gz = /\.gz$/.test(low), base = gz ? low.slice(0, -3) : low;
+    if (!(!gz && /\.json$/.test(base))) reconcileAuto();
     try {
       if (!gz && /\.json$/.test(base)) {
         sup++;
         const obj = parseJson(await readText(f));
-        if (obj && obj.app && obj.schemaVersion) { openProject(obj); n++; continue; }
+        if (obj && obj.app && obj.schemaVersion) {
+          if (jobFiles.length || jn || batchSrv) { warn.push('Skipped saved project file ' + f.name + ' while loading job documents (use Open project to load it).'); continue; }
+          openProject(obj); n++; continue;
+        }
         const d = parseJobDoc(obj);
-        if (d) { if (S.jobs[d.uid] && !S.jobs[d.uid].auto) warn.push(d.uid + ' was loaded twice; the later file was kept.'); S.jobs[d.uid] = d; n++; }
+        if (d) { if (S.jobs[d.uid] && !S.jobs[d.uid].auto) warn.push(d.uid + ' was loaded twice; the later file was kept.'); S.jobs[d.uid] = d; n++; if (!d.auto && !d.manual) batchSrv++; }
       } else if (!gz && /\.(cs|npy)$/.test(base)) {
         sup++;
         const want = !/particle|template|volume|mask|rejected|incomplete|excluded|fail/i.test(f.name);
@@ -473,6 +500,7 @@ async function loadFiles(list, opts) {
       }
     } catch (e) { warn.push(f.name + ': ' + (e && e.message || e)); }
   }
+  reconcileAuto();
   if (!jobFiles.length && !sup && warn.length === w0) warn.push((raw.length === 1 && raw[0].name ? raw[0].name + ': u' : 'U') + 'nsupported file format (expected job.json, .mrc/.map, .pdb/.cif, FSC .txt/.xml, .cs, or PNG/JPEG; .gz supported).');
   if (jn && skippedBin) dropHint = 'Read job documents — use Add files for specific .mrc maps, .cs files, or nested plots';
   if (jn) { toast('Read ' + jn + ' job' + (jn === 1 ? '' : 's')); n = 0; }
@@ -766,7 +794,7 @@ function syncJobCur() {
 function renderFsc() {
   const fs = S.fsc[S.fsc.length - 1];
   $('fscCurve').innerHTML = fs ? Object.keys(fs.cols).map(k => '<option' + (k === S.fscUser.curve ? ' selected' : '') + '>' + esc(k) + '</option>').join('') : '';
-  $('fscBox').value = S.fscUser.box; $('fscApix').value = S.fscUser.apix;
+  $('fscBox').value = S.fscUser.box; $('fscApix').value = S.fscUser.apix; $('fscBox').placeholder = $('fscApix').placeholder = '';
   if (!fs) { $('fscRes').textContent = '–'; $('fscNote').textContent = ''; return; }
   const curve = fs.cols[S.fscUser.curve] ? S.fscUser.curve : defaultCurve(fs.cols), r = fscResolution(fs, curve);
   $('fscRes').textContent = r.res ? r.res.toFixed(2) + ' Å' : 'not reported';
@@ -842,12 +870,12 @@ const APP = 'Cryo-EM Processing Bench', SCHEMA = 1;
 function projectJson() { return {app: APP, schemaVersion: SCHEMA, savedAt: new Date().toISOString(), opt: Object.assign({}, opt), jobs: S.jobs, labels: Object.assign({}, S.labels), cs: S.cs, maps: S.maps, fsc: S.fsc, images: S.images, pdb: S.pdb, fit: S.fit, finalUid: S.finalUid, fscUser: S.fscUser}; }
 function openProject(o) {
   if (!o || o.app !== APP) { warn.push('This .json is not a ' + APP + ' project.'); return; }
-  dropHint = '';
+  warn.length = 0; dropHint = '';
   const n = blank(); ['cs', 'maps', 'fsc', 'images', 'pdb', 'finalUid'].forEach(k => { if (o[k] !== undefined) n[k] = o[k]; });
   if (o.fit) n.fit = Object.assign(n.fit, o.fit); if (o.fscUser) n.fscUser = Object.assign(n.fscUser, o.fscUser);
   if (o.labels && typeof o.labels === 'object' && !Array.isArray(o.labels)) { n.labels = {}; Object.keys(o.labels).forEach(k => { if (/^J\d+$/.test(k) && typeof o.labels[k] === 'string' && o.labels[k].trim()) n.labels[k] = o.labels[k].trim(); }); }
   Object.values(o.jobs || {}).forEach(d => { const j = parseJobDoc(d); if (j) n.jobs[j.uid] = j; });
-  S = n; if (o.opt) { opt = Object.assign({}, DEF, o.opt); saveOpt(); }
+  S = n; if (o.opt) opt = Object.assign({}, DEF, o.opt);
 }
 
 /* ---------- example data ---------- */
