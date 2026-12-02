@@ -210,6 +210,76 @@ suite('55_local_files', async ({check, attempt, open, H, allJobs, syn, EXP}) => 
   });
   await o.close();
 
+  // 6b. Reordering manual/standalone steps (#stepUp / #stepDown) and templates_*.mrc 2D classification (#71)
+  o = await open(); h = H(o.p);
+  await attempt('manual-reorder-and-templates-mrc', async () => {
+    // (a) Upload J13_map_sharp.mrc + J13_fsc.txt, add manual Import (4,812 micrographs), Move up -> ['J14', 'J13']
+    await h.loadFiles([syn('J13_map_sharp.mrc'), syn('J13_fsc.txt')]);
+    if (!(await o.p.$('#stepUp')) || !(await o.p.$('#stepDown'))) return check('manual-reorder-and-templates-mrc', false, 'missing #stepUp/#stepDown');
+    await o.p.click('#stepToggle', {timeout: 2500});
+    await o.p.selectOption('#stepStage', 'Import');
+    await o.p.fill('#stepTitle', 'Import movies');
+    await o.p.fill('#stepCount', '4812');
+    await o.p.click('#stepAdd');
+    const beforeUp = await h.cards();
+
+    await o.p.click('#jobList li[data-job="J14"]');
+    await o.p.click('#stepUp');
+    const afterUp = await h.cards();
+    const finUp = await o.p.$eval('#finalSel', s => s.value);
+    const t14 = await h.cardText('J14'), t13 = await h.cardText('J13');
+    const svgBefore = await h.svg(), projDl = await h.download('#projSave');
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'reordered.json', mimeType: 'application/json', buffer: projDl.buf});
+    await o.p.waitForTimeout(300);
+    const svgAfter = await h.svg(), cardsAfterRt = await h.cards();
+
+    // Verify #stepDown moves J14 back down, and server DAGs hide #stepUp/#stepDown
+    await o.p.click('#jobList li[data-job="J14"]');
+    await o.p.click('#stepDown');
+    const afterDown = await h.cards(), finDown = await o.p.$eval('#finalSel', s => s.value);
+
+    await o.p.click('#clearBtn');
+    await h.loadFiles(allJobs());
+    await o.p.click('#jobList li[data-job="J5"]');
+    const srvHidden = await o.p.evaluate(() => document.getElementById('stepUp').hidden && document.getElementById('stepDown').hidden);
+
+    // (b) In-memory templates_selected.mrc (box 32, 2.12 A/px) alongside refined_map.mrc (box 64, 1.06 A/px) + refined_fsc.txt
+    const mkMrcHdr = (box, apix, nz = 12) => {
+      const b = Buffer.alloc(1024);
+      b.writeInt32LE(box, 0); b.writeInt32LE(box, 4); b.writeInt32LE(nz, 8); b.writeInt32LE(2, 12);
+      b.writeInt32LE(box, 28); b.writeInt32LE(box, 32); b.writeInt32LE(nz, 36);
+      b.writeFloatLE(box * apix, 40); b.writeFloatLE(box * apix, 44); b.writeFloatLE(nz * apix, 48);
+      b.write('MAP ', 208, 'ascii'); b[212] = 0x44; b[213] = 0x44;
+      return b;
+    };
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#fileIn', [
+      {name: 'refined_map.mrc', mimeType: 'application/octet-stream', buffer: fs.readFileSync(syn('J13_map_sharp.mrc'))},
+      {name: 'refined_fsc.txt', mimeType: 'text/plain', buffer: fs.readFileSync(syn('J13_fsc.txt'))},
+      {name: 'templates_selected.mrc', mimeType: 'application/octet-stream', buffer: mkMrcHdr(32, 2.12, 12)},
+    ]);
+    await o.p.waitForTimeout(250);
+    const tplCards = await h.cards();
+    const tRef = tplCards.includes('J1') ? await h.cardText('J1') : '';
+    const tTpl = tplCards.includes('J2') ? await h.cardText('J2') : '';
+    const rTpl = parseFloat(await h.text('#fscRes'));
+
+    const resWant = 'Resolution ' + EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å';
+    const ok = JSON.stringify(beforeUp) === JSON.stringify(['J13', 'J14']) &&
+      JSON.stringify(afterUp) === JSON.stringify(['J14', 'J13']) && finUp === 'J13' &&
+      t14.includes('4,812 micrographs') &&
+      t13.includes(EXP.fsc_apix + ' Å/px') && t13.includes('box ' + EXP.fsc_box + ' px') && t13.includes(resWant) &&
+      svgAfter === svgBefore && JSON.stringify(cardsAfterRt) === JSON.stringify(['J14', 'J13']) &&
+      JSON.stringify(afterDown) === JSON.stringify(['J13', 'J14']) && finDown === 'J14' && srvHidden &&
+      JSON.stringify(tplCards) === JSON.stringify(['J1', 'J2']) &&
+      tRef.startsWith('Refinement') && tRef.includes('1.06 Å/px') && tRef.includes('box 64 px') && tRef.includes(resWant) &&
+      tTpl.startsWith('2D classification') && tTpl.includes('2.12 Å/px') && tTpl.includes('box 32 px') &&
+      near(rTpl, EXP.fsc_res_A[EXP.fsc_default], 0.006) && o.errs.length === 0;
+    check('manual-reorder-and-templates-mrc', ok, JSON.stringify({beforeUp, afterUp, finUp, t14, t13, sameSvg: svgAfter === svgBefore, afterDown, finDown, srvHidden, tplCards, tRef, tTpl, rTpl, errs: o.errs}));
+  });
+  await o.close();
+
   // 7. Appending manual steps (+ Add step) onto a loaded job.json workflow chains onto the final job and supports middle/tail delete
   o = await open(); h = H(o.p);
   await attempt('manual-hybrid-append', async () => {
@@ -339,73 +409,31 @@ suite('55_local_files', async ({check, attempt, open, H, allJobs, syn, EXP}) => 
   });
   await o.close();
 
-  // 9. Reordering manual/standalone steps (#stepUp / #stepDown) and templates_*.mrc 2D classification (#71)
+  // 9. Gzipped (.gz) EMDB map, FSC XML, and wwPDB mmCIF standalone uploads + unsupported upload warning (#69)
   o = await open(); h = H(o.p);
-  await attempt('manual-reorder-and-templates-mrc', async () => {
-    // (a) Upload J13_map_sharp.mrc + J13_fsc.txt, add manual Import (4,812 micrographs), Move up -> ['J14', 'J13']
-    await h.loadFiles([syn('J13_map_sharp.mrc'), syn('J13_fsc.txt')]);
-    if (!(await o.p.$('#stepUp')) || !(await o.p.$('#stepDown'))) return check('manual-reorder-and-templates-mrc', false, 'missing #stepUp/#stepDown');
-    await o.p.click('#stepToggle', {timeout: 2500});
-    await o.p.selectOption('#stepStage', 'Import');
-    await o.p.fill('#stepTitle', 'Import movies');
-    await o.p.fill('#stepCount', '4812');
-    await o.p.click('#stepAdd');
-    const beforeUp = await h.cards();
+  await attempt('gzip-standalone-and-unsupported-warn', async () => {
+    await h.loadFiles([syn('J13_map_sharp.mrc.gz'), syn('J13_fsc_corrected.xml.gz'), syn('model_fit.cif.gz')]);
+    const c = await h.cards(), t13 = c.includes('J13') ? await h.cardText('J13') : '', tf = c.includes('fit') ? await h.cardText('fit') : '';
+    const r = parseFloat(await h.text('#fscRes')), wGz = await h.warnings();
+    const gzOk = JSON.stringify(c) === JSON.stringify(['J13', 'fit']) &&
+      t13.includes(EXP.fsc_apix + ' Å/px') && t13.includes('box ' + EXP.fsc_box + ' px') &&
+      near(r, EXP.fsc_res_A.fsc_noisesub, 0.006) &&
+      tf.includes('Model: ' + P.id) && tf.includes(P.chains.length + ' chains (' + P.chains.join(', ') + ')') &&
+      tf.includes(P.residues + ' residues') && tf.includes(P.atoms + ' non-H atoms') &&
+      tf.includes('Ligands: ' + P.ligands.join(', ')) && tf.includes('mean B ' + P.mean_b.toFixed(1) + ' Å²') &&
+      tf.includes('Map-model CC ' + P.cc.toFixed(2)) && wGz.length === 0;
 
-    await o.p.click('#jobList li[data-job="J14"]');
-    await o.p.click('#stepUp');
-    const afterUp = await h.cards();
-    const finUp = await o.p.$eval('#finalSel', s => s.value);
-    const t14 = await h.cardText('J14'), t13 = await h.cardText('J13');
-    const svgBefore = await h.svg(), projDl = await h.download('#projSave');
-    await o.p.click('#clearBtn');
-    await o.p.setInputFiles('#projOpen', {name: 'reordered.json', mimeType: 'application/json', buffer: projDl.buf});
-    await o.p.waitForTimeout(300);
-    const svgAfter = await h.svg(), cardsAfterRt = await h.cards();
+    // Fresh page: unsupported upload produces a #warnings notice
+    const o2 = await open(), h2 = H(o2.p);
+    let wZip = [];
+    try {
+      await o2.p.setInputFiles('#fileIn', {name: 'archive.zip', mimeType: 'application/zip', buffer: Buffer.from('PK\x03\x04fakezip')});
+      await o2.p.waitForTimeout(200);
+      wZip = await h2.warnings();
+    } finally { await o2.close(); }
 
-    // Verify #stepDown moves J14 back down, and server DAGs hide #stepUp/#stepDown
-    await o.p.click('#jobList li[data-job="J14"]');
-    await o.p.click('#stepDown');
-    const afterDown = await h.cards(), finDown = await o.p.$eval('#finalSel', s => s.value);
-
-    await o.p.click('#clearBtn');
-    await h.loadFiles(allJobs());
-    await o.p.click('#jobList li[data-job="J5"]');
-    const srvHidden = await o.p.evaluate(() => document.getElementById('stepUp').hidden && document.getElementById('stepDown').hidden);
-
-    // (b) In-memory templates_selected.mrc (box 32, 2.12 A/px) alongside refined_map.mrc (box 64, 1.06 A/px) + refined_fsc.txt
-    const mkMrcHdr = (box, apix, nz = 12) => {
-      const b = Buffer.alloc(1024);
-      b.writeInt32LE(box, 0); b.writeInt32LE(box, 4); b.writeInt32LE(nz, 8); b.writeInt32LE(2, 12);
-      b.writeInt32LE(box, 28); b.writeInt32LE(box, 32); b.writeInt32LE(nz, 36);
-      b.writeFloatLE(box * apix, 40); b.writeFloatLE(box * apix, 44); b.writeFloatLE(nz * apix, 48);
-      b.write('MAP ', 208, 'ascii'); b[212] = 0x44; b[213] = 0x44;
-      return b;
-    };
-    await o.p.click('#clearBtn');
-    await o.p.setInputFiles('#fileIn', [
-      {name: 'refined_map.mrc', mimeType: 'application/octet-stream', buffer: fs.readFileSync(syn('J13_map_sharp.mrc'))},
-      {name: 'refined_fsc.txt', mimeType: 'text/plain', buffer: fs.readFileSync(syn('J13_fsc.txt'))},
-      {name: 'templates_selected.mrc', mimeType: 'application/octet-stream', buffer: mkMrcHdr(32, 2.12, 12)},
-    ]);
-    await o.p.waitForTimeout(250);
-    const tplCards = await h.cards();
-    const tRef = tplCards.includes('J1') ? await h.cardText('J1') : '';
-    const tTpl = tplCards.includes('J2') ? await h.cardText('J2') : '';
-    const rTpl = parseFloat(await h.text('#fscRes'));
-
-    const resWant = 'Resolution ' + EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å';
-    const ok = JSON.stringify(beforeUp) === JSON.stringify(['J13', 'J14']) &&
-      JSON.stringify(afterUp) === JSON.stringify(['J14', 'J13']) && finUp === 'J13' &&
-      t14.includes('4,812 micrographs') &&
-      t13.includes(EXP.fsc_apix + ' Å/px') && t13.includes('box ' + EXP.fsc_box + ' px') && t13.includes(resWant) &&
-      svgAfter === svgBefore && JSON.stringify(cardsAfterRt) === JSON.stringify(['J14', 'J13']) &&
-      JSON.stringify(afterDown) === JSON.stringify(['J13', 'J14']) && finDown === 'J14' && srvHidden &&
-      JSON.stringify(tplCards) === JSON.stringify(['J1', 'J2']) &&
-      tRef.startsWith('Refinement') && tRef.includes('1.06 Å/px') && tRef.includes('box 64 px') && tRef.includes(resWant) &&
-      tTpl.startsWith('2D classification') && tTpl.includes('2.12 Å/px') && tTpl.includes('box 32 px') &&
-      near(rTpl, EXP.fsc_res_A[EXP.fsc_default], 0.006) && o.errs.length === 0;
-    check('manual-reorder-and-templates-mrc', ok, JSON.stringify({beforeUp, afterUp, finUp, t14, t13, sameSvg: svgAfter === svgBefore, afterDown, finDown, srvHidden, tplCards, tRef, tTpl, rTpl, errs: o.errs}));
+    check('gzip-standalone-and-unsupported-warn', gzOk && wZip.length === 1 && /archive\.zip/i.test(wZip[0]) && o.errs.length === 0,
+      JSON.stringify({c, t13, tf, r, wGz, wZip, errs: o.errs}));
   });
   await o.close();
 });
