@@ -21,10 +21,10 @@
 | 559–645 | `figure: FSC panel` | `fscPanel`: FSC curves, 0.143 line and the resolution label |
 | 646–729 | `figure: workflow` | `buildFigure`: one card per job on the path, arrows with counts and percent kept, images, FSC, model-fit card, footnote |
 | 730–788 | `UI` | Side panel: warnings, job list and details, FSC controls, image assignment, `render` |
-| 789–798 | `export` | Save SVG and PNG (300/600/1200 dpi) |
-| 799–811 | `projects` | Project JSON (`app`, `schemaVersion`), `openProject` |
-| 812–826 | `example data` | The synthetic example set (same as `tests/data/synth`) |
-| 827–894 | `events` | Buttons, inputs, drag and drop of files and folders |
+| 789–833 | `export` | Save SVG and PNG (300/600/1200 dpi) |
+| 834–846 | `projects` | Project JSON (`app`, `schemaVersion`), `openProject` |
+| 847–861 | `example data` | The synthetic example set (same as `tests/data/synth`) |
+| 862–929 | `events` | Buttons, inputs, drag and drop of files and folders |
 <!-- sections:end -->
 
 ## Where to change X
