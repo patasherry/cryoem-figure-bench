@@ -338,4 +338,36 @@ suite('55_local_files', async ({check, attempt, open, H, allJobs, syn, EXP}) => 
     check('manual-form-and-cs-hygiene', ok, JSON.stringify({armedBeforeAdd, afterAdd, warnsJ4, detailJ4, csLen: proj.cs.length, afterClear}));
   });
   await o.close();
+
+  // 9. Uploading unprefixed standalone .mrc + FSC + .png before a cryoSPARC job.json folder/batch reconciles auto J1 (#70)
+  o = await open(); h = H(o.p);
+  await attempt('standalone-before-jobgraph-reconciles', async () => {
+    await o.p.setInputFiles('#fileIn', [
+      {name: 'emd_map.map', mimeType: 'application/octet-stream', buffer: fs.readFileSync(syn('J13_map_sharp.mrc'))},
+      {name: 'emd_fsc.txt', mimeType: 'text/plain', buffer: fs.readFileSync(syn('J13_fsc.txt'))},
+      {name: 'emd_render.png', mimeType: 'image/png', buffer: fs.readFileSync(syn('J7_2D_classes.png'))},
+    ]);
+    await o.p.waitForTimeout(250);
+    const preCards = await h.cards();
+
+    // Now select the synthetic P1 project folder via #dirIn
+    await o.p.setInputFiles('#dirIn', syn('P1'));
+    await o.p.waitForTimeout(300);
+    const fin = await o.p.$eval('#finalSel', s => s.value);
+    const cards = await h.cards();
+    const t1 = await h.cardText('J1'), t14 = await h.cardText('J14');
+    const j1Fsc = await o.p.$$eval('#paper svg g.card[data-job="J1"] g.fsc', x => x.length);
+    const j1Img = await o.p.$$eval('#paper svg g.card[data-job="J1"] image', x => x.length);
+    const j14Fsc = await o.p.$$eval('#paper svg g.card[data-job="J14"] g.fsc', x => x.length);
+    const imgSel = await o.p.$eval('#imgList select[data-img="0"]', s => s.value);
+    const r = parseFloat(await h.text('#fscRes'));
+
+    const ok = JSON.stringify(preCards) === JSON.stringify(['J1']) &&
+      fin === EXP.final && JSON.stringify(cards) === JSON.stringify(EXP.path) &&
+      j1Fsc === 0 && j1Img === 0 && !t1.includes('Resolution') &&
+      j14Fsc === 1 && t14.includes('Resolution ' + EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å') &&
+      near(r, EXP.fsc_res_A[EXP.fsc_default], 0.006) && imgSel === '' && o.errs.length === 0;
+    check('standalone-before-jobgraph-reconciles', ok, JSON.stringify({preCards, fin, cards, t1, t14, j1Fsc, j1Img, j14Fsc, imgSel, r, errs: o.errs}));
+  });
+  await o.close();
 });
