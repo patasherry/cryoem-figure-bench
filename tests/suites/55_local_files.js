@@ -339,7 +339,35 @@ suite('55_local_files', async ({check, attempt, open, H, allJobs, syn, EXP}) => 
   });
   await o.close();
 
-  // 9. WCAG 2.1 AA contrast in light & dark schemes + side-branch SVG text, and long underscore filename wrapping (#74)
+  // 9. Gzipped (.gz) EMDB map, FSC XML, and wwPDB mmCIF standalone uploads + unsupported upload warning (#69)
+  o = await open(); h = H(o.p);
+  await attempt('gzip-standalone-and-unsupported-warn', async () => {
+    await h.loadFiles([syn('J13_map_sharp.mrc.gz'), syn('J13_fsc_corrected.xml.gz'), syn('model_fit.cif.gz')]);
+    const c = await h.cards(), t13 = c.includes('J13') ? await h.cardText('J13') : '', tf = c.includes('fit') ? await h.cardText('fit') : '';
+    const r = parseFloat(await h.text('#fscRes')), wGz = await h.warnings();
+    const gzOk = JSON.stringify(c) === JSON.stringify(['J13', 'fit']) &&
+      t13.includes(EXP.fsc_apix + ' Å/px') && t13.includes('box ' + EXP.fsc_box + ' px') &&
+      near(r, EXP.fsc_res_A.fsc_noisesub, 0.006) &&
+      tf.includes('Model: ' + P.id) && tf.includes(P.chains.length + ' chains (' + P.chains.join(', ') + ')') &&
+      tf.includes(P.residues + ' residues') && tf.includes(P.atoms + ' non-H atoms') &&
+      tf.includes('Ligands: ' + P.ligands.join(', ')) && tf.includes('mean B ' + P.mean_b.toFixed(1) + ' Å²') &&
+      tf.includes('Map-model CC ' + P.cc.toFixed(2)) && wGz.length === 0;
+
+    // Fresh page: unsupported upload produces a #warnings notice
+    const o2 = await open(), h2 = H(o2.p);
+    let wZip = [];
+    try {
+      await o2.p.setInputFiles('#fileIn', {name: 'archive.zip', mimeType: 'application/zip', buffer: Buffer.from('PK\x03\x04fakezip')});
+      await o2.p.waitForTimeout(200);
+      wZip = await h2.warnings();
+    } finally { await o2.close(); }
+
+    check('gzip-standalone-and-unsupported-warn', gzOk && wZip.length === 1 && /archive\.zip/i.test(wZip[0]) && o.errs.length === 0,
+      JSON.stringify({c, t13, tf, r, wGz, wZip, errs: o.errs}));
+  });
+  await o.close();
+
+  // 10. WCAG 2.1 AA contrast in light & dark schemes + side-branch SVG text, and long underscore filename wrapping (#74)
   o = await open(); h = H(o.p);
   await attempt('wcag-contrast-light-dark-and-sidebranch', async () => {
     await h.loadFiles(allJobs().filter(f => !f.includes('/J9/') && !f.includes('\\J9\\')));
