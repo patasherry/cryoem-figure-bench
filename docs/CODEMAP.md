@@ -18,13 +18,13 @@
 | 363–499 | `loading` | `loadFiles`: sorts dropped files by type and attaches them to jobs (or standalone cards without `job.json`); `afterLoad` |
 | 500–553 | `job graph` | `STAGES` (job type to stage), `stageOf`, `defaultFinal`, `pathTo` (final job and ancestors), `inflow` / `outflow` (counts on arrows), `PARAMS` (key parameters shown) |
 | 554–558 | `figure: shared bits` | Text measuring, clipping and the `<text>` helper |
-| 559–645 | `figure: FSC panel` | `fscPanel`: FSC curves, 0.143 line and the resolution label |
-| 646–729 | `figure: workflow` | `buildFigure`: one card per job on the path, arrows with counts and percent kept, images, FSC, model-fit card, footnote |
-| 730–788 | `UI` | Side panel: warnings, job list and details, FSC controls, image assignment, `render` |
-| 789–833 | `export` | Save SVG and PNG (300/600/1200 dpi) |
-| 834–846 | `projects` | Project JSON (`app`, `schemaVersion`), `openProject` |
-| 847–861 | `example data` | The synthetic example set (same as `tests/data/synth`) |
-| 862–929 | `events` | Buttons, inputs, drag and drop of files and folders |
+| 559–649 | `figure: FSC panel` | `fscPanel`: FSC curves, 0.143 line and the resolution label |
+| 650–735 | `figure: workflow` | `buildFigure`: one card per job on the path, arrows with counts and percent kept, images, FSC, model-fit card, footnote |
+| 736–794 | `UI` | Side panel: warnings, job list and details, FSC controls, image assignment, `render` |
+| 795–839 | `export` | Save SVG and PNG (300/600/1200 dpi) |
+| 840–852 | `projects` | Project JSON (`app`, `schemaVersion`), `openProject` |
+| 853–867 | `example data` | The synthetic example set (same as `tests/data/synth`) |
+| 868–935 | `events` | Buttons, inputs, drag and drop of files and folders |
 <!-- sections:end -->
 
 ## Where to change X
