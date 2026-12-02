@@ -118,6 +118,7 @@ const fmtPct = x => !isFinite(x) ? '' : (x >= 99.95 ? '100' : x.toFixed(1)) + '%
 const uidNum = u => { const m = /^J(\d+)$/.exec(u || ''); return m ? +m[1] : NaN; };
 const jobPrefix = name => { const m = /(?:^|[\/\\])(J\d+)_/.exec(name); return m ? m[1] : null; };
 const toast = msg => { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600); };
+const parseJson = s => JSON.parse(String(s).replace(/"(?:\\.|[^"\\])*"|[+-]?\b(?:Infinity|NaN)\b/g, m => m[0] === '"' ? m : 'null'));
 const readText = f => f.text ? f.text() : new Promise((r, j) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = j; fr.readAsText(f); });
 const readBuf = (f, n) => (n ? f.slice(0, n) : f).arrayBuffer();
 const readURL = f => new Promise((r, j) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = j; fr.readAsDataURL(f); });
@@ -410,7 +411,7 @@ async function loadFiles(list) {
     for (let k = 0; k < txts.length; k++) {
       if (txts[k] == null) continue;
       try {
-        const obj = JSON.parse(txts[k]);
+        const obj = parseJson(txts[k]);
         if (obj && obj.app && obj.schemaVersion) {
           if (jobFiles.length > 1 || batchSrv) { warn.push('Skipped saved project file ' + b[k].name + ' while loading job documents (use Open project to load it).'); continue; }
           openProject(obj); n++; continue;
@@ -426,7 +427,7 @@ async function loadFiles(list) {
     if (!/\.json$/.test(low)) reconcileAuto();
     try {
       if (/\.json$/.test(low)) {
-        const obj = JSON.parse(await readText(f));
+        const obj = parseJson(await readText(f));
         if (obj && obj.app && obj.schemaVersion) {
           if (jobFiles.length || jn || batchSrv) { warn.push('Skipped saved project file ' + f.name + ' while loading job documents (use Open project to load it).'); continue; }
           openProject(obj); n++; continue;

@@ -150,5 +150,45 @@ suite('10_jobgraph', async ({check, attempt, open, H, allJobs, jobFile, EXP}) =>
       det.trim().length > 0 && det.includes('J1 curate_exposures_v2') && o.errs.length === 0;
     check('corrupt-num-items', ok, t1 + ' // det=' + det + ' // errs=' + o.errs.join(';'));
   });
+  await attempt('job-json-infinity-nan', async () => {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const mkPyJson = f => {
+      const d = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (d.uid === 'J13') d.title = 'Infinity -Infinity NaN literal';
+      let raw = JSON.stringify(d);
+      raw = raw.replace(/"input_slot_groups":\[/, '"stats_summary":{"min_val":-Infinity,"max_val":+Infinity,"stat":NaN},"input_slot_groups":[');
+      raw = raw.replace(/"connections":\[/g, '"count_max":Infinity,"connections":[');
+      return {uid: d.uid, raw};
+    };
+    const pyJobs = allJobs().map(mkPyJson);
+    await o.p.click('#clearBtn');
+    o.errs.length = 0;
+    await h2.loadFiles(pyJobs.map(j => ({name: j.uid + '_job.json', mimeType: 'application/json', buffer: Buffer.from(j.raw)})));
+    const wFile = await h2.warnings(), cFile = await h2.cards(), t13 = cFile.includes('J13') ? await h2.cardText('J13') : '';
+    let edgesOk = true;
+    for (const [edge, n] of Object.entries(EXP.edge_counts)) {
+      const ft = await h2.flowText(edge.split('>')[1]);
+      if (!(ft && ft.replace(/,/g, '').includes(String(n)))) edgesOk = false;
+    }
+    const projRaw = cFile.length ? (await h2.download('#projSave')).buf.toString('utf8') : '';
+    let strictProj = false;
+    try { const po = JSON.parse(projRaw); strictProj = po.schemaVersion === 1 && po.jobs.J13.title === 'Infinity -Infinity NaN literal'; } catch (e) {}
+
+    // Also verify folder upload (#dirIn -> jobFiles batch parser)
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cfb-inf-'));
+    let wDir = ['untested'], cDir = [];
+    try {
+      for (const j of pyJobs) { const jd = path.join(tmp, j.uid); fs.mkdirSync(jd, {recursive: true}); fs.writeFileSync(path.join(jd, 'job.json'), j.raw); }
+      await o.p.click('#clearBtn');
+      await o.p.setInputFiles('#dirIn', tmp);
+      await o.p.waitForTimeout(300);
+      wDir = await h2.warnings(); cDir = await h2.cards();
+    } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
+
+    const ok = wFile.length === 0 && JSON.stringify(cFile) === JSON.stringify(EXP.path) &&
+      t13.includes('Infinity -Infinity NaN literal') && edgesOk && strictProj &&
+      wDir.length === 0 && JSON.stringify(cDir) === JSON.stringify(EXP.path) && o.errs.length === 0;
+    check('job-json-infinity-nan', ok, 'wFile=' + wFile.join(';') + ' cFile=' + cFile.join(',') + ' t13=' + t13 + ' edges=' + edgesOk + ' strict=' + strictProj + ' wDir=' + wDir.join(';') + ' cDir=' + cDir.join(','));
+  });
   await o.close();
 });
