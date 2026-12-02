@@ -547,9 +547,11 @@ function fscPanel(fs, x0, y0, w, h) {
   const legB = g => fsz * 2.55 + (g.rows.length ? g.z * 1.2 + (g.rows.length - 1) * g.lrh + fsz * 0.2 : fsz * 0.2);
   if (h - Tp - legB(leg) < fsz * 4.5 && leg.rows.length > 1) leg = packLeg(Math.max(3.5, (h - Tp - fsz * 7.25) / (leg.rows.length * 1.32)));
   const B = legB(leg), ph = Math.max(fsz * 3, h - Tp - B);
-  const xs = useF ? freq : fs.x, xmax = Math.max(...xs) || 1, ymin = Math.min(0, ...Object.values(fs.cols).flat().map(v => isFinite(v) ? v : 0)), ymax = 1;
+  const xs = useF ? freq : fs.x, xmax = Math.max(...xs) || 1, ymin = Math.max(-0.2, Math.min(0, ...keys.flatMap(k => fs.cols[k]).map(v => Number.isFinite(v) ? v : 0))), ymax = 1;
   const X = v => x0 + L + v / xmax * pw, Y = v => y0 + Tp + (ymax - v) / (ymax - ymin) * ph;
-  let s = '<g class="fsc">';
+  const cid = 'fscClip-' + (fscPanel.seq = (fscPanel.seq || 0) + 1);
+  let s = '<g class="fsc"><defs><clipPath id="' + cid + '"><rect x="' + (x0 + L).toFixed(2) + '" y="' + (y0 + Tp).toFixed(2) + '" width="' + pw.toFixed(2) + '" height="' + ph.toFixed(2) + '"/></clipPath></defs>';
+  if (ymin < -0.01) s += '<line class="fscZero" x1="' + (x0 + L).toFixed(2) + '" x2="' + (x0 + L + pw).toFixed(2) + '" y1="' + Y(0).toFixed(2) + '" y2="' + Y(0).toFixed(2) + '" stroke="#ccc" stroke-width="0.4"/>';
   s += '<rect x="' + (x0 + L).toFixed(2) + '" y="' + (y0 + Tp).toFixed(2) + '" width="' + pw.toFixed(2) + '" height="' + ph.toFixed(2) + '" fill="none" stroke="#000" stroke-width="0.5"/>';
   const bfsz = +(fsz * 0.8).toFixed(2), tk = Math.min(2, fsz * 0.28);
   [0, 0.5, 1].forEach(v => { s += T(x0 + L - Math.max(2.5, fsz * 0.42), Y(v) + fsz * 0.28, String(v), bfsz, ' text-anchor="end"'); });
@@ -582,16 +584,18 @@ function fscPanel(fs, x0, y0, w, h) {
   const yx = x0 + fsz * 0.9, yy = y0 + Tp + ph / 2;
   s += T(yx, yy, 'FSC', btFs, ' text-anchor="middle" transform="rotate(-90 ' + yx.toFixed(2) + ' ' + yy.toFixed(2) + ')"');
   const y143 = Y(0.143); s += '<line x1="' + (x0 + L).toFixed(2) + '" x2="' + (x0 + L + pw).toFixed(2) + '" y1="' + y143.toFixed(2) + '" y2="' + y143.toFixed(2) + '" stroke="#777" stroke-width="0.5" stroke-dasharray="2 2"/>';
+  s += '<g clip-path="url(#' + cid + ')">';
   keys.filter(k => k !== curve).concat(keys.filter(k => k === curve)).forEach(k => {
     const f = fs.cols[k], st = styles[k];
-    const d = f.map((v, j) => (j ? 'L' : 'M') + X(xs[j]).toFixed(2) + ' ' + Y(Math.max(ymin, Math.min(ymax, v))).toFixed(2)).join('');
-    s += '<path d="' + d + '" fill="none" stroke="' + st.col + '" stroke-width="' + st.sw + '"' + (st.dash ? ' stroke-dasharray="' + st.dash + '"' : '') + '/>';
+    const d = f.map((v, j) => (j ? 'L' : 'M') + X(xs[j]).toFixed(2) + ' ' + Y(Number.isFinite(v) ? Math.max(-10, Math.min(10, v)) : 0).toFixed(2)).join('');
+    s += '<path d="' + d + '" fill="none" stroke="' + st.col + '" stroke-width="' + st.sw + '" stroke-linejoin="round"' + (st.dash ? ' stroke-dasharray="' + st.dash + '"' : '') + '/>';
   });
+  s += '</g>';
   const r = fscResolution(fs, curve);
-  if (r.res) { const xr = useF ? (fs.xKind === 'freq' ? r.xc : r.xc / (r.sc.box * r.sc.apix)) : r.xc, lbl = r.res.toFixed(2) + ' Å', lw = estW(lbl, fsz, true);
+  if (r.res) { const xr = useF ? (fs.xKind === 'freq' ? r.xc : r.xc / (r.sc.box * r.sc.apix)) : r.xc, lbl = r.res.toFixed(2) + ' Å', lw = estW(lbl, fsz, true), halo = ' paint-order="stroke" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"';
     s += '<circle cx="' + X(xr).toFixed(2) + '" cy="' + y143.toFixed(2) + '" r="1.5" fill="' + OI[5] + '"/>';
-    s += X(xr) + 3 + lw <= x0 + w - 2 ? T(X(xr) + 3, y143 - 3, lbl, fsz, ' font-weight="bold" class="fscLabel"')
-      : T(Math.max(x0 + L + 2 + lw, Math.min(X(xr) - 3, x0 + w - 2)), y143 - 3, lbl, fsz, ' text-anchor="end" font-weight="bold" class="fscLabel"'); }
+    s += X(xr) + 3 + lw <= x0 + w - 2 ? T(X(xr) + 3, y143 - 3, lbl, fsz, halo + ' font-weight="bold" class="fscLabel"')
+      : T(Math.max(x0 + L + 2 + lw, Math.min(X(xr) - 3, x0 + w - 2)), y143 - 3, lbl, fsz, ' text-anchor="end"' + halo + ' font-weight="bold" class="fscLabel"'); }
   if (leg.rows.length) {
     s += '<g class="fscLegend">';
     const ly0 = y0 + Tp + ph + fsz * 2.55 + leg.z * 0.95;
@@ -612,6 +616,7 @@ function fscPanel(fs, x0, y0, w, h) {
 /* ---------- figure: workflow ---------- */
 /* One card per job on the path to the final job, oldest first, joined by arrows that carry the count that flowed in. */
 function buildFigure() {
+  fscPanel.seq = 0;
   const fs = opt.fs, W = opt.widthMM * PT_PER_MM, pad = 4, gap = fs * 3.2;
   const fit = S.images.filter(im => im.job === 'fit'), hasFit = !!(fit.length || S.fit.cc !== '' || S.fit.model || S.pdb);
   if (!S.finalUid && !hasFit) return null;
@@ -646,7 +651,7 @@ function buildFigure() {
       }
     }
     const textH = lines.length * lh + fs * 0.8;
-    let mh = 0; const mw = cw - tw - 18;
+    let mh = 0; const mw = cw - tw - 24;
     const ims = imgs.map(im => { const h = Math.min(fs * 13, mw * im.h / im.w); mh += h + 4; return {im, h, w: h * im.w / im.h}; });
     if (fscs.length) mh += fs * 14 * fscs.length;
     const h = Math.max(textH, mh + 8);
@@ -669,7 +674,8 @@ function buildFigure() {
   };
   list.forEach(card);
   if (hasFit) {
-    const ims = fit.map(im => { const h = Math.min(fs * 16, cw * 0.45 * im.h / im.w); return {im, h, w: h * im.w / im.h}; }), ftw = fit.length ? cw * 0.5 : cw - 16;
+    const ftw = fit.length ? cw * 0.5 : cw - 16, fmw = cw - ftw - 24, fmx = pad + 12 + ftw + 6;
+    const ims = fit.map(im => { const h = Math.min(fs * 16, fmw * im.h / im.w); return {im, h, w: h * im.w / im.h}; });
     const lines = [['Model fit', fs * 1.05, true]];
     if (S.fit.model) lines.push(['Model: ' + S.fit.model, fs, false]);
     if (S.pdb) {
@@ -684,7 +690,7 @@ function buildFigure() {
     if (list.length) s += '<line x1="' + ax + '" x2="' + ax + '" y1="' + (y - gap + 2).toFixed(2) + '" y2="' + (y - 6).toFixed(2) + '" stroke="#000" stroke-width="0.75"/><path d="M' + (ax - 3) + ' ' + (y - 7).toFixed(2) + 'L' + ax + ' ' + (y - 2).toFixed(2) + 'L' + (ax + 3) + ' ' + (y - 7).toFixed(2) + 'Z"/>';
     s += '<g class="card" data-job="fit"><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="' + cw + '" height="' + h.toFixed(2) + '" rx="4" fill="#fff" stroke="#000" stroke-width="0.5"/><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="5" height="' + h.toFixed(2) + '" fill="' + STAGE_COL['Model fit'] + '"/>';
     let ty = y + fs * 0.6; lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, ftw, b), z, b ? ' font-weight="bold"' : ''); });
-    let my = y + 4; ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + (pad + cw * 0.55).toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
+    let my = y + 4; ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + fmx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
     s += '</g>'; y += h + gap;
   }
   const hidden = Object.keys(S.jobs).length - P.jobs.length;
