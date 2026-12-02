@@ -8,7 +8,7 @@ const MAP = {
   'parsing: job.json': ['10_jobgraph'], 'parsing: .cs (NumPy .npy)': ['30_cs_mrc', '35_ctf_stats'], 'parsing: MRC header': ['30_cs_mrc', '20_fsc', '55_local_files'],
   'parsing: FSC': ['20_fsc'], 'parsing: PDB / mmCIF': ['55_local_files'], 'loading': ['10_jobgraph', '15_folder', '30_cs_mrc', '35_ctf_stats', '50_images', '55_local_files'], 'job graph': ['10_jobgraph', '35_ctf_stats'],
   'figure: shared bits': ['10_jobgraph', '40_export'], 'figure: FSC panel': ['20_fsc'], 'figure: workflow': ['10_jobgraph', '35_ctf_stats', '50_images', '55_local_files'],
-  'UI': ['10_jobgraph', '30_cs_mrc', '55_local_files'], 'export': ['40_export', '55_local_files'], 'projects': ['40_export', '01_name', '55_local_files'], 'example data': ['00_smoke'], 'events': ['00_smoke', '15_folder', '50_images', '55_local_files']};
+  'UI': ['10_jobgraph', '30_cs_mrc', '55_local_files', '65_accessibility'], 'export': ['40_export', '55_local_files'], 'projects': ['40_export', '01_name', '55_local_files'], 'example data': ['00_smoke'], 'events': ['00_smoke', '15_folder', '50_images', '55_local_files', '65_accessibility']};
 const root = execSync('git rev-parse --show-toplevel').toString().trim(), rel = path.relative(root, APP).split(path.sep).join('/');
 const sh = c => { try { return execSync(c, {cwd: root, maxBuffer: 1 << 28}).toString(); } catch (e) { return ''; } };
 const lines = fs.readFileSync(APP, 'utf8').split('\n'), marks = [];

@@ -15,6 +15,8 @@ header h1{font-size:16px;margin:0 12px 0 0}
 button,.btn{font:inherit;padding:6px 12px;min-height:30px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);cursor:pointer}
 button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
 button:hover,.btn:hover{border-color:var(--acc)}
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);border:0;white-space:nowrap}
+label.btn:has(+input:focus-visible){border-color:var(--acc);outline:2px solid var(--acc);outline-offset:2px}
 input,select{font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
 input[type=number]{width:80px}
 main{display:grid;grid-template-columns:320px 1fr;gap:12px;padding:12px;min-height:calc(100vh - 54px)}
@@ -33,7 +35,7 @@ aside h2:first-child{margin-top:0}
 #jobList li.side{color:var(--mute)}
 #jobList li.cur{background:var(--sel)}
 #jobList .uid{min-width:38px;font-variant-numeric:tabular-nums}
-#jobList .stg{margin-left:auto;font-size:11px;color:var(--mute);font-weight:400;white-space:nowrap}#jobList input.jobLabel{flex:1;min-width:0;padding:1px 4px;border-radius:4px;font-size:12px}#jobList input.jobLabel::placeholder{color:var(--mute);font-weight:400;opacity:1}#jobList input.jobLabel:focus{border-color:var(--acc);outline:none}
+#jobList .stg{margin-left:auto;font-size:11px;color:var(--mute);font-weight:400;white-space:nowrap}#jobList input.jobLabel{flex:1;min-width:0;padding:1px 4px;border-radius:4px;font-size:12px}#jobList input.jobLabel::placeholder{color:var(--mute);font-weight:400;opacity:1}#jobList input.jobLabel:focus-visible{border-color:var(--acc);outline:2px solid var(--acc);outline-offset:1px}
 #jobDetail{font-size:12px;color:var(--mute);white-space:pre-wrap;margin-top:6px}
 #stepBox{margin-top:6px}#stepToggle{cursor:pointer;font-size:13px;color:var(--acc);font-weight:600;user-select:none}
 #warnings{list-style:none;padding:0;margin:0}
@@ -55,17 +57,17 @@ aside h2:first-child{margin-top:0}
 <header>
   <h1 id="appName">Cryo-EM Processing Bench</h1>
   <button id="exampleBtn">Load example data</button>
-  <label class="btn" for="fileIn">Add files</label><input id="fileIn" type="file" multiple hidden>
-  <label class="btn" for="dirIn">Add a project folder</label><input id="dirIn" type="file" webkitdirectory multiple hidden>
+  <label class="btn" for="fileIn">Add files</label><input id="fileIn" class="sr" type="file" multiple>
+  <label class="btn" for="dirIn">Add a project folder</label><input id="dirIn" class="sr" type="file" webkitdirectory multiple>
   <button id="projSave">Export project</button>
-  <label class="btn" for="projOpen">Open project (.json)</label><input id="projOpen" type="file" accept=".json,application/json" hidden>
+  <label class="btn" for="projOpen">Open project (.json)</label><input id="projOpen" class="sr" type="file" accept=".json,application/json">
   <button id="clearBtn">Clear</button>
 </header>
 <main>
 <aside id="side">
   <h2>Data</h2>
   <div id="drop">Drop local <code>.mrc</code>, <code>.pdb</code>/<code>.cif</code>, FSC <code>.txt</code>/<code>.xml</code>, images, <code>.cs</code> or cryoSPARC <code>job.json</code> folders here</div>
-  <ul id="warnings"></ul>
+  <ul id="warnings" role="status" aria-live="polite"></ul>
   <h2>Jobs</h2>
   <div class="row"><label for="finalSel">Final job</label><select id="finalSel"></select></div>
   <div class="row"><input type="checkbox" id="o-showSide"><label for="o-showSide">Show side branches</label></div>
@@ -818,8 +820,8 @@ $('stepDel').onclick = () => {
   if (S.labels) delete S.labels[u]; S.fsc = S.fsc.filter(f => f.job !== u); S.cs = S.cs.filter(c => c.job !== u); S.images.forEach(im => { if (im.job === u) im.job = ''; });
   if (S.finalUid === u) S.finalUid = ps.find(p => p !== u && S.jobs[p]) || ''; S.cur = ''; afterLoad();
 };
-$('jobList').onclick = e => {
-  const li = e.target.closest('li[data-job]'); if (!li) return;
+const selectJob = e => {
+  const li = e.target && e.target.closest && e.target.closest('li[data-job]'); if (!li) return;
   S.cur = li.dataset.job; const j = S.jobs[S.cur];
   if (j && (j.manual || j.auto)) {
     $('stepBox').open = true;
@@ -830,6 +832,7 @@ $('jobList').onclick = e => {
     $('stepParams').value = j.note || '';
   }
   syncJobCur(); };
+$('jobList').onclick = selectJob; $('jobList').addEventListener('focusin', selectJob);
 const onJobLabel = (e, tr) => { if (!e.target || !e.target.classList || !e.target.classList.contains('jobLabel')) return; const u = e.target.dataset.job; if (!u || !S.jobs[u]) return; const v = e.target.value.trim(); if (tr) e.target.value = v; if (v) (S.labels || (S.labels = {}))[u] = v; else if (S.labels) delete S.labels[u]; const fig = buildFigure(); renderWarnings(fig && fig.P); if (fig) { $('paper').innerHTML = fig.svg; $('figNote').textContent = (S.finalUid ? fig.P.jobs.length + ' jobs on the path to ' + S.finalUid : 'Model fit') + ' · ' + opt.widthMM + ' mm wide'; } };
 $('jobList').oninput = e => onJobLabel(e, false); $('jobList').onchange = e => onJobLabel(e, true);
 $('fscCurve').onchange = e => { S.fscUser.curve = e.target.value; render(); };
