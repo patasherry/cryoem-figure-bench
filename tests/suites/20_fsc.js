@@ -131,4 +131,71 @@ suite('20_fsc', async ({check, attempt, open, H, allJobs, syn, EXP}) => {
       err || ('curves=' + info.curves.length + ' leg=' + info.legend.length));
   });
   await o.close();
+
+  // Hidden/spike negative values do not crush y-axis; y=0 baseline, unique per-panel clipPath, and 0.143 halo (#75)
+  o = await open(); h = H(o.p);
+  await attempt('fsc-ymin-clip-and-halo', async () => {
+    const fs = require('fs');
+    const lines = fs.readFileSync(syn('J13_fsc.txt'), 'utf8').trim().split(/\r?\n/);
+    const hdr = lines[0] + '\tfsc_noisesub_true';
+    const rows = lines.slice(1).map((l, idx) => {
+      const p = l.split('\t');
+      if (idx === lines.length - 2) p[p.length - 1] = '-0.028000'; // gentle negative tail on fsc_noisesub after 0.143 crossing
+      const spike = idx === 3 ? '-1.500000' : p[p.length - 1];
+      return p.join('\t') + '\t' + spike;
+    });
+    const spikeFsc = [hdr].concat(rows).join('\n') + '\n';
+    await h.loadFiles(allJobs().concat([syn('J13_map_sharp.mrc')]));
+    await o.p.setInputFiles('#fileIn', [{name: 'J13_spike_fsc.txt', mimeType: 'text/plain', buffer: Buffer.from(spikeFsc)}]);
+    await o.p.waitForTimeout(250);
+    await o.p.selectOption('#o-widthMM', '89');
+    await o.p.selectOption('#fscCurve', 'fsc_noisesub');
+    await o.p.check('#o-fscMainOnly');
+    const r = await res(o.p);
+    const svgMain = await h.exportSvg();
+
+    // Uncheck #o-fscMainOnly (so -1.5 spike is visible -> clamped to -0.2) and add a second FSC panel on J13
+    await o.p.uncheck('#o-fscMainOnly');
+    await o.p.setInputFiles('#fileIn', [syn('J13_fsc_corrected.xml')]);
+    await o.p.waitForTimeout(250);
+    const svgDual = await h.exportSvg();
+
+    const inspectSvg = s => o.p.evaluate(xml => {
+      const doc = new DOMParser().parseFromString(xml, 'image/svg+xml');
+      const panels = Array.from(doc.querySelectorAll('g.fsc')).map(g => {
+        const frame = Array.from(g.querySelectorAll(':scope > rect'))[0];
+        const fy = +frame.getAttribute('y'), fh = +frame.getAttribute('height');
+        const yTicks = Object.fromEntries(Array.from(g.querySelectorAll(':scope > text')).filter(t => ['0', '0.5', '1'].includes(t.textContent.trim())).map(t => [t.textContent.trim(), +t.getAttribute('y')]));
+        // Tick y has +fsz*0.28 offset on both 0 and 1, so yTicks['0'] - yTicks['1'] equals exact Y(0) - Y(1)
+        const span01 = (yTicks['0'] - yTicks['1']) / fh;
+        const zeroLine = g.querySelector('line.fscZero');
+        const clipEl = g.querySelector('defs clipPath');
+        const clipRect = clipEl && clipEl.querySelector('rect');
+        const clipGrp = g.querySelector('g[clip-path]');
+        const paths = clipGrp ? Array.from(clipGrp.querySelectorAll('path')) : [];
+        const lbl = g.querySelector('text.fscLabel');
+        return {
+          fh, span01,
+          hasZero: !!zeroLine,
+          clipId: clipEl ? clipEl.getAttribute('id') : null,
+          clipRef: clipGrp ? clipGrp.getAttribute('clip-path') : null,
+          clipMatchesFrame: !!(clipRect && clipRect.getAttribute('x') === frame.getAttribute('x') && clipRect.getAttribute('y') === frame.getAttribute('y') && clipRect.getAttribute('width') === frame.getAttribute('width') && clipRect.getAttribute('height') === frame.getAttribute('height')),
+          roundJoin: paths.length > 0 && paths.every(p => p.getAttribute('stroke-linejoin') === 'round'),
+          halo: !!(lbl && lbl.getAttribute('paint-order') === 'stroke' && lbl.getAttribute('stroke') === '#fff'),
+        };
+      });
+      return panels;
+    }, s);
+
+    const pMain = (await inspectSvg(svgMain))[0];
+    const pDual = await inspectSvg(svgDual);
+    const uniqueClips = pDual.length === 2 && pDual[0].clipId && pDual[1].clipId && pDual[0].clipId !== pDual[1].clipId &&
+      pDual[0].clipRef === 'url(#' + pDual[0].clipId + ')' && pDual[1].clipRef === 'url(#' + pDual[1].clipId + ')' &&
+      pDual[0].clipMatchesFrame && pDual[1].clipMatchesFrame;
+    const ok = near(r, EXP.fsc_res_A.fsc_noisesub, 0.006) &&
+      pMain && pMain.span01 >= 0.95 && pMain.hasZero && pMain.clipMatchesFrame && pMain.roundJoin && pMain.halo &&
+      uniqueClips && pDual[0].span01 >= 0.80 && pDual[0].hasZero && o.errs.length === 0;
+    check('fsc-ymin-clip-and-halo', ok, JSON.stringify({r, pMain, pDual, errs: o.errs}));
+  });
+  await o.close();
 });
