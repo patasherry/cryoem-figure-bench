@@ -6,16 +6,16 @@
 <title>Cryo-EM Processing Bench</title>
 <link rel="icon" href="data:,">
 <style>
-:root{--bg:#f4f5f7;--card:#fff;--ink:#1d1d1f;--mute:#6e6e73;--line:#d9dbe0;--acc:#0072B2;--warn:#b35900;--ok:#009E73;--sel:#e8f2fa}
-@media (prefers-color-scheme:dark){:root{--bg:#161618;--card:#222226;--ink:#f2f2f4;--mute:#a1a1a6;--line:#3a3a3f;--acc:#56B4E9;--warn:#E69F00;--ok:#2fc69a;--sel:#1f3242}}
+:root{--bg:#f4f5f7;--card:#fff;--ink:#1d1d1f;--mute:#6e6e73;--line:#d9dbe0;--bdr:#8a8d93;--acc:#0072B2;--pri-ink:#fff;--warn:#b35900;--ok:#009E73;--sel:#e8f2fa}
+@media (prefers-color-scheme:dark){:root{--bg:#161618;--card:#222226;--ink:#f2f2f4;--mute:#a1a1a6;--line:#3a3a3f;--bdr:#72727a;--acc:#56B4E9;--pri-ink:#161618;--warn:#E69F00;--ok:#2fc69a;--sel:#1f3242}}
 *{box-sizing:border-box}
 body{margin:0;font:14px/1.4 -apple-system,"Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--ink)}
 header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--card);flex-wrap:wrap}
 header h1{font-size:16px;margin:0 12px 0 0}
-button,.btn{font:inherit;padding:6px 12px;min-height:30px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);cursor:pointer}
-button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button,.btn{font:inherit;padding:6px 12px;min-height:30px;border:1px solid var(--bdr);border-radius:8px;background:var(--card);color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:var(--pri-ink)}
 button:hover,.btn:hover{border-color:var(--acc)}
-input,select{font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+input,select{font:inherit;padding:4px 6px;max-width:100%;border:1px solid var(--bdr);border-radius:6px;background:var(--card);color:var(--ink)}
 input[type=number]{width:80px}
 main{display:grid;grid-template-columns:320px 1fr;gap:12px;padding:12px;min-height:calc(100vh - 54px)}
 @media (max-width:820px){main{grid-template-columns:1fr}}
@@ -24,7 +24,7 @@ aside h2{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(
 aside h2:first-child{margin-top:0}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0}
 .row label{color:var(--mute)}
-#drop{border:2px dashed var(--line);border-radius:10px;padding:14px;text-align:center;color:var(--mute)}
+#drop{border:2px dashed var(--bdr);border-radius:10px;padding:14px;text-align:center;color:var(--mute)}
 #drop.over{border-color:var(--acc);background:var(--sel)}
 #jobList{list-style:none;margin:0;padding:0;max-height:280px;overflow:auto;border:1px solid var(--line);border-radius:8px}
 #jobList li{padding:4px 8px;border-bottom:1px solid var(--line);cursor:pointer;display:flex;gap:6px;align-items:baseline}
@@ -41,12 +41,13 @@ aside h2:first-child{margin-top:0}
 #imgList{list-style:none;padding:0;margin:0;font-size:12px}
 #imgList li{display:flex;gap:6px;align-items:center;margin:3px 0}
 #imgList li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#paper{overflow:auto;background:#fff;border-radius:8px;border:1px solid var(--line);min-height:200px;padding:8px}
+#paper{overflow:auto;background:#fff;color:#1d1d1f;border-radius:8px;border:1px solid var(--line);min-height:200px;padding:8px}
 #paper svg{display:block;margin:0 auto;max-width:100%;height:auto}
 #empty{color:#6e6e73;text-align:center;padding:60px 10px}
 .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 #fscRes{font-weight:600}
 .hint{font-size:12px;color:var(--mute)}
+#jobDetail,#warnings li,.hint{overflow-wrap:anywhere}
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#1d1d1f;color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.on{opacity:.95}
 </style>
@@ -660,7 +661,7 @@ function buildFigure() {
   let y = pad, s = '', prevN = {};
   const cw = W - 2 * pad, lh = fs * 1.35;
   const card = (uid, idx) => {
-    const j = S.jobs[uid], st = stageOf(j), side = !onPath.has(uid), col = side ? '#bbbbbb' : STAGE_COL[st] || '#999';
+    const j = S.jobs[uid], st = stageOf(j), side = !onPath.has(uid), col = side ? '#767676' : STAGE_COL[st] || '#999';
     const imgs = S.images.filter(im => im.job === uid), fscs = S.fsc.filter(f => f.job === uid);
     const media = imgs.length || fscs.length, tw = media ? cw * 0.5 : cw - 12;
     const lines = [[st, fs * 1.05, true], [uid + ' · ' + (((S.labels && S.labels[uid]) || '').trim() || j.title || j.type) + (j.status && j.status !== 'completed' ? ' (' + j.status + ')' : ''), fs, false]];
@@ -697,10 +698,10 @@ function buildFigure() {
         s += T(ax + 8, (y1 + y2) / 2 + fs * 0.35, fmtN(inf.n) + ' ' + unit(inf.typ) + pct, fs, ' class="flow" data-job="' + uid + '"'); }
     }
     if (inf.n != null && !side) prevN[inf.typ] = inf.n;
-    s += '<g class="card" data-job="' + uid + '"><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="' + cw + '" height="' + h.toFixed(2) + '" rx="4" fill="#fff" stroke="' + (side ? '#cccccc' : '#000') + '" stroke-width="0.5"' + (side ? ' stroke-dasharray="2 2"' : '') + '/>';
+    s += '<g class="card" data-job="' + uid + '"><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="' + cw + '" height="' + h.toFixed(2) + '" rx="4" fill="#fff" stroke="' + (side ? '#767676' : '#000') + '" stroke-width="0.5"' + (side ? ' stroke-dasharray="2 2"' : '') + '/>';
     s += '<rect x="' + pad + '" y="' + y.toFixed(2) + '" width="5" height="' + h.toFixed(2) + '" fill="' + col + '"/>';
     let ty = y + fs * 0.6;
-    lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, tw, b), z, (b ? ' font-weight="bold"' : '') + (side ? ' fill="#888"' : '')); });
+    lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, tw, b), z, (b ? ' font-weight="bold"' : '') + (side ? ' fill="#666"' : '')); });
     let my = y + 4; const mx = pad + 12 + tw + 6;
     ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + mx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
     fscs.forEach(f => { s += fscPanel(f, mx, my, Math.min(mw, fs * 22), fs * 14); my += fs * 14; });
