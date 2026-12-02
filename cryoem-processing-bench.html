@@ -78,7 +78,7 @@ aside h2:first-child{margin-top:0}
     <div class="row"><label for="stepTitle">Title</label><input id="stepTitle" type="text" size="16"></div>
     <div class="row"><label for="stepCount">Count</label><input id="stepCount" type="number" min="0" step="1"><select id="stepUnit" aria-label="Count unit"><option value="exposure">micrographs</option><option value="particle">particles</option></select></div>
     <div class="row"><label for="stepParams">Params</label><input id="stepParams" type="text" size="16" placeholder="e.g. C2 symmetry"></div>
-    <div class="row"><button id="stepAdd" class="pri" type="button">Add step</button><button id="stepSave" type="button" hidden>Update</button><button id="stepDel" type="button" hidden>Delete</button></div>
+    <div class="row"><button id="stepAdd" class="pri" type="button">Add step</button><button id="stepSave" type="button" hidden>Update</button><button id="stepUp" type="button" hidden>Move up</button><button id="stepDown" type="button" hidden>Move down</button><button id="stepDel" type="button" hidden>Delete</button></div>
   </details>
   <h2>FSC</h2>
   <div class="row"><label for="fscCurve">Curve</label><select id="fscCurve"></select></div>
@@ -157,7 +157,7 @@ const blank = () => ({jobs: {}, cs: [], maps: {}, fsc: [], images: [], pdb: null
 let S = blank();
 
 /* ---------- parsing: job.json ---------- */
-const JOB_KEEP = ['project_uid', 'uid', 'uid_num', 'type', 'title', 'status', 'created_at', 'parents', 'children', 'input_slot_groups', 'output_result_groups', 'output_results', 'params_spec', 'version', 'auto', 'autoSlot', 'manual', 'note'];
+const JOB_KEEP = ['project_uid', 'uid', 'uid_num', 'type', 'title', 'status', 'created_at', 'parents', 'children', 'input_slot_groups', 'output_result_groups', 'output_results', 'params_spec', 'version', 'auto', 'autoSlot', 'manual', 'note', 'order'];
 /* Returns a trimmed job document, or null when the JSON is not a cryoSPARC job document. Tolerates job_type for type. */
 function parseJobDoc(obj) {
   if (!obj || typeof obj !== 'object') return null;
@@ -165,6 +165,7 @@ function parseJobDoc(obj) {
   if (!/^J\d+$/.test(uid || '') || !type) return null;
   const d = {}; JOB_KEEP.forEach(k => { if (obj[k] !== undefined) d[k] = obj[k]; });
   d.type = String(type); d.uid_num = uidNum(uid);
+  if (d.order !== undefined && !(typeof d.order === 'number' && isFinite(d.order))) delete d.order;
   d.parents = Array.isArray(d.parents) ? d.parents.filter(p => /^J\d+$/.test(p)) : [];
   d.input_slot_groups = Array.isArray(d.input_slot_groups) ? d.input_slot_groups.filter(s => s && typeof s === 'object' && !Array.isArray(s)).map(s => s.connections == null || Array.isArray(s.connections) ? s : Object.assign({}, s, {connections: []})) : [];
   d.output_result_groups = Array.isArray(d.output_result_groups) ? d.output_result_groups.filter(g => g && typeof g === 'object' && !Array.isArray(g)) : [];
@@ -363,8 +364,11 @@ function parseCif(txt, name) {
 /* ---------- loading ---------- */
 const warn = []; let dropHint = '';
 const hasRealJobs = () => Object.values(S.jobs).some(j => !j.auto);
+const isAllLocal = () => { const js = Object.values(S.jobs); return js.length > 0 && js.every(j => j.auto || j.manual); };
+const jobOrd = j => j && typeof j.order === 'number' && isFinite(j.order) ? j.order : (j ? j.uid_num : 0);
+const cmpJob = (a, b) => jobOrd(a) - jobOrd(b) || (a ? a.uid_num : 0) - (b ? b.uid_num : 0);
 function autoGuess(kind, fn) {
-  if (kind === 'mrc' && /class_averages|2d/i.test(fn)) return ['class_2D', '2D Classification', 'class2d'];
+  if (kind === 'mrc' && /class_averages|templates?|2d/i.test(fn)) return ['class_2D', '2D Classification', 'class2d'];
   if (kind === 'mrc' || kind === 'fsc') return ['nonuniform_refine_new', 'Refinement', 'refine'];
   if (kind === 'cs') return /exposure|micrograph|movie/i.test(fn) ? ['curate_exposures', 'Exposure Curation', 'curate'] : ['select_2D', 'Particle Subset', 'particles'];
   if (/2d|class/i.test(fn)) return ['class_2D', '2D Classification', 'class2d'];
@@ -375,17 +379,19 @@ function autoGuess(kind, fn) {
   return ['nonuniform_refine_new', 'Refinement', 'refine'];
 }
 function ensureAuto(pref, kind, fn) {
-  const [type, title, slot] = autoGuess(kind, fn);
+  const [type, title, slot] = autoGuess(kind, fn), js = Object.values(S.jobs);
+  const nextOrd = js.some(j => j.order !== undefined) ? Math.max(0, ...js.map(jobOrd)) + 1 : undefined;
   if (pref) {
-    if (!S.jobs[pref]) { S.jobs[pref] = parseJobDoc({uid: pref, type, title, status: 'completed', auto: true, autoSlot: slot}); S.finalUid = ''; }
+    if (!S.jobs[pref]) { const doc = {uid: pref, type, title, status: 'completed', auto: true, autoSlot: slot}; if (nextOrd !== undefined) doc.order = nextOrd; S.jobs[pref] = parseJobDoc(doc); S.finalUid = ''; }
     else if (S.jobs[pref].auto && (kind === 'mrc' || kind === 'fsc') && type === 'nonuniform_refine_new') { S.jobs[pref].type = type; S.jobs[pref].title = title; }
     return pref;
   }
-  const ex = Object.values(S.jobs).find(j => j.auto && j.autoSlot === slot);
+  const ex = js.find(j => j.auto && j.autoSlot === slot);
   if (ex) return ex.uid;
   let k = 1; while (S.jobs['J' + k]) k++;
-  const uid = 'J' + k;
-  S.jobs[uid] = parseJobDoc({uid, type, title, status: 'completed', auto: true, autoSlot: slot}); S.finalUid = '';
+  const uid = 'J' + k, doc = {uid, type, title, status: 'completed', auto: true, autoSlot: slot};
+  if (nextOrd !== undefined) doc.order = nextOrd;
+  S.jobs[uid] = parseJobDoc(doc); S.finalUid = '';
   return uid;
 }
 const relOf = f => (f.webkitRelativePath || f._rel || '').replace(/\\/g, '/').replace(/^[.\/]+/, '');
@@ -509,8 +515,9 @@ async function loadFiles(list, opts) {
 function afterLoad() {
   const js = Object.values(S.jobs);
   if (js.length && js.every(j => j.auto || j.manual)) {
-    const ord = js.slice().sort((a, b) => a.uid_num - b.uid_num);
+    const ord = js.slice().sort(cmpJob);
     ord.forEach((j, i) => { j.parents = i ? [ord[i - 1].uid] : []; });
+    if (!S.finalUid || !S.jobs[S.finalUid]) S.finalUid = ord[ord.length - 1].uid;
   }
   if (!S.finalUid || !S.jobs[S.finalUid]) S.finalUid = defaultFinal();
   Object.keys(S.maps).forEach(k => {
@@ -550,14 +557,14 @@ const STAGE_COL = {'Import': OI[7], 'Motion correction': OI[4], 'CTF estimation'
 function stageOf(j) { const t = (j.type || '').toLowerCase(); for (const [name, re] of STAGES) if (re.test(t)) return name; return 'Other'; }
 const LATE = ['Refinement', 'Post-processing', 'CTF / motion refinement'];
 function defaultFinal() {
-  const js = Object.values(S.jobs).filter(j => j.status !== 'failed' && j.status !== 'killed').sort((a, b) => b.uid_num - a.uid_num);
+  const js = Object.values(S.jobs).filter(j => j.status !== 'failed' && j.status !== 'killed').sort((a, b) => jobOrd(b) - jobOrd(a) || b.uid_num - a.uid_num);
   const late = js.find(j => LATE.includes(stageOf(j))); return (late || js[0] || {}).uid || '';
 }
 /* The final job and every ancestor that was loaded, oldest first. Missing parents are reported. */
 function pathTo(uid) {
   const seen = new Set(), missing = new Set(), st = [uid];
   while (st.length) { const u = st.pop(); if (seen.has(u)) continue; const j = S.jobs[u]; if (!j) { missing.add(u); continue; } seen.add(u); connections(j).forEach(c => st.push(c.job_uid)); }
-  return {jobs: [...seen].sort((a, b) => uidNum(a) - uidNum(b)), missing: [...missing].sort((a, b) => uidNum(a) - uidNum(b))};
+  return {jobs: [...seen].sort((a, b) => cmpJob(S.jobs[a], S.jobs[b])), missing: [...missing].sort((a, b) => uidNum(a) - uidNum(b))};
 }
 /* What flowed into a job: the main data type (particles, else exposures) and the summed num_items of the consumed parent groups. */
 function inflow(j) {
@@ -684,7 +691,7 @@ function buildFigure() {
   if (!S.finalUid && !hasFit) return null;
   const P = S.finalUid ? pathTo(S.finalUid) : {jobs: [], missing: []}, onPath = new Set(P.jobs);
   let list = P.jobs.slice();
-  if (opt.showSide) list = Object.keys(S.jobs).sort((a, b) => uidNum(a) - uidNum(b));
+  if (opt.showSide) list = Object.keys(S.jobs).sort((a, b) => cmpJob(S.jobs[a], S.jobs[b]));
   let y = pad, s = '', prevN = {};
   const cw = W - 2 * pad, lh = fs * 1.35;
   const card = (uid, idx) => {
@@ -783,13 +790,16 @@ function renderWarnings(P) {
   $('warnings').innerHTML = w.map(t => '<li>' + esc(t) + '</li>').join('');
 }
 function renderJobs(P) {
-  const on = new Set(P ? P.jobs : []), all = Object.values(S.jobs).sort((a, b) => a.uid_num - b.uid_num);
+  const on = new Set(P ? P.jobs : []), all = Object.values(S.jobs).sort(cmpJob);
   $('finalSel').innerHTML = all.map(j => '<option value="' + j.uid + '"' + (j.uid === S.finalUid ? ' selected' : '') + '>' + j.uid + ' · ' + esc(j.title || j.type) + '</option>').join('');
   $('jobList').innerHTML = all.map(j => '<li data-job="' + j.uid + '" class="' + (on.has(j.uid) ? 'path' : 'side') + (S.cur === j.uid ? ' cur' : '') + '"><span class="uid">' + j.uid + '</span><input class="jobLabel" type="text" data-job="' + j.uid + '" value="' + esc((S.labels && S.labels[j.uid]) || '') + '" placeholder="' + esc(j.title || j.type) + '" title="' + esc(j.title || j.type) + '" aria-label="Label for ' + j.uid + '"><span class="stg">' + esc(stageOf(j)) + '</span></li>').join('');
   syncJobCur(); }
 function syncJobCur() {
   Array.from($('jobList').children).forEach(li => li.classList.toggle('cur', li.dataset.job === S.cur));
-  const j = S.jobs[S.cur], ed = !!(j && (j.manual || j.auto)); $('stepSave').hidden = !ed; $('stepDel').hidden = !ed; if (ed) $('stepSave').textContent = 'Update ' + j.uid;
+  const j = S.jobs[S.cur], ed = !!(j && (j.manual || j.auto)), loc = ed && isAllLocal();
+  $('stepSave').hidden = !ed; $('stepDel').hidden = !ed; $('stepUp').hidden = !loc; $('stepDown').hidden = !loc;
+  if (ed) $('stepSave').textContent = 'Update ' + j.uid;
+  if (loc) { const ord = Object.values(S.jobs).sort(cmpJob), ix = ord.findIndex(x => x.uid === S.cur); $('stepUp').disabled = ix <= 0; $('stepDown').disabled = ix < 0 || ix >= ord.length - 1; }
   $('jobDetail').textContent = j ? [j.uid + ' ' + j.type + ' (' + (j.status || '?') + ')', 'Stage: ' + stageOf(j), 'Inputs: ' + (connections(j).map(c => c.job_uid + (c.group_name ? '.' + c.group_name : '')).join(', ') || 'none'), 'Outputs: ' + (j.output_result_groups.map(g => g.name + ' ' + fmtN(g.num_items)).join(', ') || 'none')].concat(S.cs.filter(c => c.job === j.uid).map(c => c.name + ': ' + fmtN(c.rows) + ' rows')).join('\n') : ''; }
 function renderFsc() {
   const fs = S.fsc[S.fsc.length - 1];
@@ -804,7 +814,7 @@ function renderFsc() {
   if (fs.xKind === 'k' && !$('fscApix').value && sc && sc.apix) $('fscApix').placeholder = sc.apix;
 }
 function renderImages() {
-  const opts = '<option value="">(not shown)</option><option value="fit">Model fit</option>' + Object.values(S.jobs).sort((a, b) => a.uid_num - b.uid_num).map(j => '<option value="' + j.uid + '">' + j.uid + '</option>').join('');
+  const opts = '<option value="">(not shown)</option><option value="fit">Model fit</option>' + Object.values(S.jobs).sort(cmpJob).map(j => '<option value="' + j.uid + '">' + j.uid + '</option>').join('');
   $('imgList').innerHTML = S.images.map((im, i) => '<li><span title="' + esc(im.name) + '">' + esc(im.name) + '</span><select data-img="' + i + '" aria-label="Show on">' + opts + '</select></li>').join('');
   S.images.forEach((im, i) => { const sel = $('imgList').querySelector('select[data-img="' + i + '"]'); if (sel) sel.value = im.job; });
 }
@@ -908,13 +918,27 @@ function applyStep(uid, isNew) {
   const st = $('stepStage').value, m = MANUAL_STAGES.find(x => x[0] === st) || MANUAL_STAGES[9];
   const title = $('stepTitle').value.trim() || m[0], cv = $('stepCount').value.trim(), ut = $('stepUnit').value;
   const outs = cv !== '' && isFinite(+cv) && +cv >= 0 ? [{name: ut === 'exposure' ? 'exposures' : 'particles', type: ut, num_items: Math.round(+cv), passthrough: false}] : [];
-  const prev = S.jobs[uid], ps = prev ? prev.parents : (S.finalUid && S.jobs[S.finalUid] ? [S.finalUid] : []);
-  S.jobs[uid] = parseJobDoc({uid, type: m[1], title, status: 'completed', parents: ps, output_result_groups: outs, params_spec: prev ? prev.params_spec : {}, manual: true, note: $('stepParams').value.trim()});
+  const prev = S.jobs[uid], js = Object.values(S.jobs), ps = prev ? prev.parents : (S.finalUid && S.jobs[S.finalUid] ? [S.finalUid] : []);
+  const doc = {uid, type: m[1], title, status: 'completed', parents: ps, output_result_groups: outs, params_spec: prev ? prev.params_spec : {}, manual: true, note: $('stepParams').value.trim()};
+  if (prev && prev.order !== undefined) doc.order = prev.order;
+  else if (isNew && js.some(j => j.order !== undefined)) doc.order = Math.max(0, ...js.map(jobOrd)) + 1;
+  S.jobs[uid] = parseJobDoc(doc);
   if (isNew) { S.finalUid = uid; S.cur = ''; $('stepTitle').value = ''; $('stepCount').value = ''; $('stepParams').value = ''; }
   afterLoad();
 }
 $('stepAdd').onclick = () => { const maxN = Object.values(S.jobs).reduce((a, j) => Math.max(a, j.uid_num || 0), 0); applyStep('J' + (maxN + 1), true); };
 $('stepSave').onclick = () => { if (S.cur && S.jobs[S.cur] && (S.jobs[S.cur].manual || S.jobs[S.cur].auto)) applyStep(S.cur, false); };
+function moveStep(dir) {
+  if (!S.cur || !S.jobs[S.cur] || !isAllLocal()) return;
+  const ord = Object.values(S.jobs).sort(cmpJob), i = ord.findIndex(j => j.uid === S.cur), t = i + dir;
+  if (i < 0 || t < 0 || t >= ord.length) return;
+  const tmp = ord[i]; ord[i] = ord[t]; ord[t] = tmp;
+  ord.forEach((j, k) => { j.order = k + 1; });
+  S.finalUid = ord[ord.length - 1].uid;
+  afterLoad();
+}
+$('stepUp').onclick = () => moveStep(-1);
+$('stepDown').onclick = () => moveStep(1);
 $('stepDel').onclick = () => {
   const u = S.cur; if (!u || !S.jobs[u] || !(S.jobs[u].manual || S.jobs[u].auto)) return;
   const ps = S.jobs[u].parents;
