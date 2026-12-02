@@ -13,7 +13,7 @@ Writes tests/data/synth/:
 
 Every value is invented. Nothing here comes from a real dataset.
 """
-import json, math, os, struct, zlib
+import gzip, json, math, os, struct, zlib
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -238,6 +238,9 @@ cif_lines.append('#')
 
 with open(os.path.join(OUT, 'model_fit.pdb'), 'w') as f: f.write('\n'.join(pdb_lines) + '\n')
 with open(os.path.join(OUT, 'model_fit.cif'), 'w') as f: f.write('\n'.join(cif_lines) + '\n')
+for fn in ('J13_map_sharp.mrc', 'J13_fsc_corrected.xml', 'model_fit.cif'):
+    with open(os.path.join(OUT, fn), 'rb') as src, open(os.path.join(OUT, fn + '.gz'), 'wb') as dst:
+        dst.write(gzip.compress(src.read(), mtime=0))
 
 expected = {
     'final': 'J14',
