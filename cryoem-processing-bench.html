@@ -119,6 +119,7 @@ const fmtPct = x => !isFinite(x) ? '' : (x >= 99.95 ? '100' : x.toFixed(1)) + '%
 const uidNum = u => { const m = /^J(\d+)$/.exec(u || ''); return m ? +m[1] : NaN; };
 const jobPrefix = name => { const m = /(?:^|[\/\\])(J\d+)_/.exec(name); return m ? m[1] : null; };
 const toast = msg => { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600); };
+const parseJson = s => JSON.parse(String(s).replace(/"(?:\\.|[^"\\])*"|[+-]?\b(?:Infinity|NaN)\b/g, m => m[0] === '"' ? m : 'null'));
 const readText = f => f.text ? f.text() : new Promise((r, j) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = j; fr.readAsText(f); });
 const readBuf = (f, n) => (n ? f.slice(0, n) : f).arrayBuffer();
 async function gunzipBuf(f, max) {
@@ -415,7 +416,7 @@ async function loadFiles(list, opts) {
     for (let k = 0; k < txts.length; k++) {
       if (txts[k] == null) continue;
       try {
-        const obj = JSON.parse(txts[k]);
+        const obj = parseJson(txts[k]);
         if (obj && obj.app && obj.schemaVersion) { openProject(obj); n++; continue; }
         const d = parseJobDoc(obj);
         if (d) { if (S.jobs[d.uid] && !S.jobs[d.uid].auto) warn.push(d.uid + ' was loaded twice; the later file was kept.'); S.jobs[d.uid] = d; jn++; }
@@ -428,7 +429,7 @@ async function loadFiles(list, opts) {
     try {
       if (!gz && /\.json$/.test(base)) {
         sup++;
-        const obj = JSON.parse(await readText(f));
+        const obj = parseJson(await readText(f));
         if (obj && obj.app && obj.schemaVersion) { openProject(obj); n++; continue; }
         const d = parseJobDoc(obj);
         if (d) { if (S.jobs[d.uid] && !S.jobs[d.uid].auto) warn.push(d.uid + ' was loaded twice; the later file was kept.'); S.jobs[d.uid] = d; n++; }
