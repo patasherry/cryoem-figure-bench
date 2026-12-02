@@ -338,4 +338,96 @@ suite('55_local_files', async ({check, attempt, open, H, allJobs, syn, EXP}) => 
     check('manual-form-and-cs-hygiene', ok, JSON.stringify({armedBeforeAdd, afterAdd, warnsJ4, detailJ4, csLen: proj.cs.length, afterClear}));
   });
   await o.close();
+
+  // 9. WCAG 2.1 AA contrast in light & dark schemes + side-branch SVG text, and long underscore filename wrapping (#74)
+  o = await open(); h = H(o.p);
+  await attempt('wcag-contrast-light-dark-and-sidebranch', async () => {
+    await h.loadFiles(allJobs().filter(f => !f.includes('/J9/') && !f.includes('\\J9\\')));
+    await o.p.check('#o-showSide');
+    if (!(await o.p.$eval('#stepBox', d => d.open))) await o.p.click('#stepToggle');
+
+    const measureScheme = async scheme => {
+      await o.p.emulateMedia({colorScheme: scheme});
+      await o.p.waitForTimeout(50);
+      return o.p.evaluate(() => {
+        const parseRgb = s => {
+          const m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\/\s]+([\d.]+))?/.exec(s || '');
+          return m ? [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]] : null;
+        };
+        const bgOf = el => {
+          for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+            const c = parseRgb(getComputedStyle(n).backgroundColor);
+            if (c && c[3] > 0.01) return c;
+          }
+          return [255, 255, 255, 1];
+        };
+        const lum = ([r, g, b]) => {
+          const f = v => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const ratio = (c1, c2) => { const l1 = lum(c1), l2 = lum(c2); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+        const txtRatio = sel => {
+          const el = document.querySelector(sel), cs = getComputedStyle(el);
+          return ratio(parseRgb(cs.color), bgOf(el));
+        };
+        const bdrRatio = sel => {
+          const el = document.querySelector(sel), cs = getComputedStyle(el);
+          return ratio(parseRgb(cs.borderTopColor), bgOf(el.parentElement));
+        };
+        const sbText = document.querySelector('#paper svg g.card[data-job="J15"] text');
+        const sbRect = document.querySelector('#paper svg g.card[data-job="J15"] > rect');
+        const sbFill = parseRgb(getComputedStyle(sbText).fill), sbBg = parseRgb(getComputedStyle(sbRect).fill) || [255, 255, 255, 1];
+        return {
+          stepAdd: txtRatio('#stepAdd'),
+          rowLabel: txtRatio('.row label'),
+          warnLi: txtRatio('#warnings li'),
+          paper: txtRatio('#paper'),
+          sideText: ratio(sbFill, sbBg),
+          bdrExample: bdrRatio('#exampleBtn'),
+          bdrFinal: bdrRatio('#finalSel'),
+          bdrDrop: bdrRatio('#drop'),
+        };
+      });
+    };
+
+    const light = await measureScheme('light');
+    const dark = await measureScheme('dark');
+    await o.p.emulateMedia({colorScheme: 'light'});
+
+    const okScheme = m => m.stepAdd >= 4.5 && m.rowLabel >= 4.5 && m.warnLi >= 4.5 && m.paper >= 4.5 && m.sideText >= 4.5 &&
+      m.bdrExample >= 3.0 && m.bdrFinal >= 3.0 && m.bdrDrop >= 3.0;
+    check('wcag-contrast-light-dark-and-sidebranch', okScheme(light) && okScheme(dark), JSON.stringify({light, dark}));
+  });
+
+  await attempt('sidebar-long-filename-wrap', async () => {
+    await o.p.click('#clearBtn');
+    const stem85 = 'J13_' + 'iteration_005_after_fsc_mask_auto_tightening_cryosparc_nonuniform_refinement_map_'.slice(0, 77);
+    const fscName = stem85 + '.txt'; // 85 chars with underscores, zero spaces
+    const pdbName = stem85 + '.pdb';
+    const csName = stem85 + '.cs';
+    await o.p.setInputFiles('#fileIn', [
+      {name: 'J13_job.json', mimeType: 'application/json', buffer: fs.readFileSync(syn('P1', 'J13', 'job.json'))},
+      {name: fscName, mimeType: 'text/plain', buffer: fs.readFileSync(syn('J13_fsc.txt'))},
+      {name: pdbName, mimeType: 'text/plain', buffer: fs.readFileSync(syn('model_fit.pdb'))},
+      {name: csName, mimeType: 'application/octet-stream', buffer: fs.readFileSync(syn('J4_000_exposures_accepted.cs'))},
+    ]);
+    await o.p.waitForTimeout(250);
+    await o.p.fill('#fscBox', '256'); await o.p.press('#fscBox', 'Tab');
+    await o.p.fill('#fscApix', '1.027344'); await o.p.press('#fscApix', 'Tab');
+    await o.p.click('#jobList li[data-job="J13"]');
+
+    const checkWidths = async (w, ht) => {
+      await o.p.setViewportSize({width: w, height: ht});
+      await o.p.waitForTimeout(50);
+      return o.p.evaluate(() => ['side', 'fscNote', 'pdbNote', 'warnings', 'jobDetail'].map(id => {
+        const el = document.getElementById(id);
+        return {id, sw: el.scrollWidth, cw: el.clientWidth, ok: el.scrollWidth <= el.clientWidth};
+      }));
+    };
+    const w1280 = await checkWidths(1280, 900);
+    const w390 = await checkWidths(390, 844);
+    const ok = fscName.length === 85 && w1280.every(x => x.ok) && w390.every(x => x.ok) && o.errs.length === 0;
+    check('sidebar-long-filename-wrap', ok, JSON.stringify({len: fscName.length, w1280, w390, errs: o.errs}));
+  });
+  await o.close();
 });
