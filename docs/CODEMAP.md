@@ -10,21 +10,21 @@
 | 114–146 | `helpers` | `$` (getElementById), escaping, number and percent formatting, `jobPrefix` (the `Jxx_` in a file name), file readers, Okabe-Ito palette |
 | 147–153 | `settings` | `DEF` defaults and `opt`, saved to `localStorage` under `cfb-opt` |
 | 154–158 | `state` | `S`: jobs, `.cs` counts, map headers, FSC curves, images, fit statistics, final job, FSC options |
-| 159–184 | `parsing: job.json` | `parseJobDoc` (trims a cryoSPARC job document), `connections` (which parent output fed which input), `param`, `outGroup` |
-| 185–240 | `parsing: .cs (NumPy .npy)` | `npyRows`: row count from the `.npy` header only |
-| 241–253 | `parsing: MRC header` | `mrcHeader`: grid size, mode and pixel size (cell length / sampling) |
-| 254–304 | `parsing: FSC` | `parseFscText` (GUI `[txt]`), `parseFscXml` (EMDB XML), `defaultCurve`, `fscCross` (0.143 crossing), `fscScale`, `fscResolution` |
-| 305–362 | `parsing: PDB / mmCIF` | `parsePdb` and `parseCif`: model id, polymer chains, residue and non-H atom counts, ligands, mean B-factor and `CC_mask` |
-| 363–527 | `loading` | `loadFiles`: sorts dropped files by type and attaches them to jobs (or standalone cards without `job.json`); `afterLoad` |
-| 528–581 | `job graph` | `STAGES` (job type to stage), `stageOf`, `defaultFinal`, `pathTo` (final job and ancestors), `inflow` / `outflow` (counts on arrows), `PARAMS` (key parameters shown) |
-| 582–586 | `figure: shared bits` | Text measuring, clipping and the `<text>` helper |
-| 587–677 | `figure: FSC panel` | `fscPanel`: FSC curves, 0.143 line and the resolution label |
-| 678–763 | `figure: workflow` | `buildFigure`: one card per job on the path, arrows with counts and percent kept, images, FSC, model-fit card, footnote |
-| 764–822 | `UI` | Side panel: warnings, job list and details, FSC controls, image assignment, `render` |
-| 823–867 | `export` | Save SVG and PNG (300/600/1200 dpi) |
-| 868–880 | `projects` | Project JSON (`app`, `schemaVersion`), `openProject` |
-| 881–895 | `example data` | The synthetic example set (same as `tests/data/synth`) |
-| 896–963 | `events` | Buttons, inputs, drag and drop of files and folders |
+| 159–185 | `parsing: job.json` | `parseJobDoc` (trims a cryoSPARC job document), `connections` (which parent output fed which input), `param`, `outGroup` |
+| 186–241 | `parsing: .cs (NumPy .npy)` | `npyRows`: row count from the `.npy` header only |
+| 242–254 | `parsing: MRC header` | `mrcHeader`: grid size, mode and pixel size (cell length / sampling) |
+| 255–305 | `parsing: FSC` | `parseFscText` (GUI `[txt]`), `parseFscXml` (EMDB XML), `defaultCurve`, `fscCross` (0.143 crossing), `fscScale`, `fscResolution` |
+| 306–363 | `parsing: PDB / mmCIF` | `parsePdb` and `parseCif`: model id, polymer chains, residue and non-H atom counts, ligands, mean B-factor and `CC_mask` |
+| 364–534 | `loading` | `loadFiles`: sorts dropped files by type and attaches them to jobs (or standalone cards without `job.json`); `afterLoad` |
+| 535–588 | `job graph` | `STAGES` (job type to stage), `stageOf`, `defaultFinal`, `pathTo` (final job and ancestors), `inflow` / `outflow` (counts on arrows), `PARAMS` (key parameters shown) |
+| 589–593 | `figure: shared bits` | Text measuring, clipping and the `<text>` helper |
+| 594–684 | `figure: FSC panel` | `fscPanel`: FSC curves, 0.143 line and the resolution label |
+| 685–770 | `figure: workflow` | `buildFigure`: one card per job on the path, arrows with counts and percent kept, images, FSC, model-fit card, footnote |
+| 771–832 | `UI` | Side panel: warnings, job list and details, FSC controls, image assignment, `render` |
+| 833–877 | `export` | Save SVG and PNG (300/600/1200 dpi) |
+| 878–890 | `projects` | Project JSON (`app`, `schemaVersion`), `openProject` |
+| 891–905 | `example data` | The synthetic example set (same as `tests/data/synth`) |
+| 906–987 | `events` | Buttons, inputs, drag and drop of files and folders |
 <!-- sections:end -->
 
 ## Where to change X
