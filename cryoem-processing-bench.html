@@ -787,13 +787,48 @@ function render() {
 }
 
 /* ---------- export ---------- */
-function download(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
+function download(name, blob) { if (!blob) return; const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
 const baseName = () => 'cryoem-workflow-' + (S.finalUid || 'figure');
 function saveSvg() { const f = buildFigure(); if (!f) return toast('Nothing to save yet'); download(baseName() + '.svg', new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n' + f.svg], {type: 'image/svg+xml'})); }
+function crc32(u8) { let c = -1; for (let i = 0; i < u8.length; i++) { c ^= u8[i]; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xEDB88320 & -(c & 1)); } return (c ^ -1) >>> 0; }
+async function pngPhys(blob, dpi) {
+  const src = new Uint8Array(await blob.arrayBuffer());
+  if (src.length < 33 || src[0] !== 0x89 || src[1] !== 0x50) return blob;
+  const dv0 = new DataView(src.buffer, src.byteOffset, src.byteLength), ins = 20 + dv0.getUint32(8, false);
+  if (ins > src.length) return blob;
+  const ppu = Math.max(1, Math.round(dpi / 0.0254)), ch = new Uint8Array(21), dv = new DataView(ch.buffer);
+  dv.setUint32(0, 9, false); ch.set([0x70, 0x48, 0x59, 0x73], 4);
+  dv.setUint32(8, ppu, false); dv.setUint32(12, ppu, false); ch[16] = 1;
+  dv.setUint32(17, crc32(ch.subarray(4, 17)), false);
+  let p = 8, rm0 = -1, rm1 = -1;
+  while (p + 12 <= src.length) {
+    const l = dv0.getUint32(p, false), t = String.fromCharCode(src[p + 4], src[p + 5], src[p + 6], src[p + 7]);
+    if (t === 'IDAT' || t === 'IEND') break;
+    if (t === 'pHYs') { rm0 = p; rm1 = p + 12 + l; break; }
+    p += 12 + l;
+  }
+  const a = rm0 >= 0 ? src.subarray(0, rm0) : src.subarray(0, ins), b = rm0 >= 0 ? src.subarray(rm1) : src.subarray(ins);
+  return new Blob([a, ch, b], {type: 'image/png'});
+}
 function savePng() {
   const f = buildFigure(); if (!f) return toast('Nothing to save yet');
-  const k = opt.dpi / 72, cv = document.createElement('canvas'); cv.width = Math.round(f.W * k); cv.height = Math.round(f.H * k);
-  const im = new Image(); im.onload = () => { const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(im, 0, 0, cv.width, cv.height); cv.toBlob(b => download(baseName() + '-' + opt.dpi + 'dpi.png', b), 'image/png'); };
+  const reqK = opt.dpi / 72, maxK = Math.min(32767 / f.W, 32767 / f.H, Math.sqrt(268000000 / (f.W * f.H)));
+  const capped = reqK > maxK, k = Math.min(reqK, maxK), effDpi = capped ? Math.max(1, Math.round(k * 72)) : opt.dpi;
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, capped ? Math.floor(f.W * k) : Math.round(f.W * k));
+  cv.height = Math.max(1, capped ? Math.floor(f.H * k) : Math.round(f.H * k));
+  const im = new Image();
+  im.onload = () => {
+    const c = cv.getContext('2d');
+    if (!c) return toast('PNG export exceeded browser canvas limit — use 300/600 dpi or Save SVG');
+    c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(im, 0, 0, cv.width, cv.height);
+    cv.toBlob(async b => {
+      if (!b) return toast('PNG export exceeded browser canvas limit — use 300/600 dpi or Save SVG');
+      if (capped) toast('PNG capped at ' + effDpi + ' dpi to fit browser canvas limit');
+      download(baseName() + '-' + effDpi + 'dpi.png', await pngPhys(b, effDpi));
+    }, 'image/png');
+  };
+  im.onerror = () => toast('Could not rasterize SVG for PNG export');
   im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(f.svg);
 }
 /* ---------- projects ---------- */
