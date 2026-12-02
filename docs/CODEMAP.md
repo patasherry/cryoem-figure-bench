@@ -7,24 +7,24 @@
 <!-- sections:start -->
 | Lines | Section | Purpose |
 |---|---|---|
-| 113–128 | `helpers` | `$` (getElementById), escaping, number and percent formatting, `jobPrefix` (the `Jxx_` in a file name), file readers, Okabe-Ito palette |
-| 129–135 | `settings` | `DEF` defaults and `opt`, saved to `localStorage` under `cfb-opt` |
-| 136–140 | `state` | `S`: jobs, `.cs` counts, map headers, FSC curves, images, fit statistics, final job, FSC options |
-| 141–166 | `parsing: job.json` | `parseJobDoc` (trims a cryoSPARC job document), `connections` (which parent output fed which input), `param`, `outGroup` |
-| 167–222 | `parsing: .cs (NumPy .npy)` | `npyRows`: row count from the `.npy` header only |
-| 223–235 | `parsing: MRC header` | `mrcHeader`: grid size, mode and pixel size (cell length / sampling) |
-| 236–286 | `parsing: FSC` | `parseFscText` (GUI `[txt]`), `parseFscXml` (EMDB XML), `defaultCurve`, `fscCross` (0.143 crossing), `fscScale`, `fscResolution` |
-| 287–344 | `parsing: PDB / mmCIF` | `parsePdb` and `parseCif`: model id, polymer chains, residue and non-H atom counts, ligands, mean B-factor and `CC_mask` |
-| 345–465 | `loading` | `loadFiles`: sorts dropped files by type and attaches them to jobs (or standalone cards without `job.json`); `afterLoad` |
-| 466–519 | `job graph` | `STAGES` (job type to stage), `stageOf`, `defaultFinal`, `pathTo` (final job and ancestors), `inflow` / `outflow` (counts on arrows), `PARAMS` (key parameters shown) |
-| 520–524 | `figure: shared bits` | Text measuring, clipping and the `<text>` helper |
-| 525–611 | `figure: FSC panel` | `fscPanel`: FSC curves, 0.143 line and the resolution label |
-| 612–695 | `figure: workflow` | `buildFigure`: one card per job on the path, arrows with counts and percent kept, images, FSC, model-fit card, footnote |
-| 696–753 | `UI` | Side panel: warnings, job list and details, FSC controls, image assignment, `render` |
-| 754–763 | `export` | Save SVG and PNG (300/600/1200 dpi) |
-| 764–775 | `projects` | Project JSON (`app`, `schemaVersion`), `openProject` |
-| 776–790 | `example data` | The synthetic example set (same as `tests/data/synth`) |
-| 791–858 | `events` | Buttons, inputs, drag and drop of files and folders |
+| 113–129 | `helpers` | `$` (getElementById), escaping, number and percent formatting, `jobPrefix` (the `Jxx_` in a file name), file readers, Okabe-Ito palette |
+| 130–136 | `settings` | `DEF` defaults and `opt`, saved to `localStorage` under `cfb-opt` |
+| 137–141 | `state` | `S`: jobs, `.cs` counts, map headers, FSC curves, images, fit statistics, final job, FSC options |
+| 142–167 | `parsing: job.json` | `parseJobDoc` (trims a cryoSPARC job document), `connections` (which parent output fed which input), `param`, `outGroup` |
+| 168–223 | `parsing: .cs (NumPy .npy)` | `npyRows`: row count from the `.npy` header only |
+| 224–236 | `parsing: MRC header` | `mrcHeader`: grid size, mode and pixel size (cell length / sampling) |
+| 237–287 | `parsing: FSC` | `parseFscText` (GUI `[txt]`), `parseFscXml` (EMDB XML), `defaultCurve`, `fscCross` (0.143 crossing), `fscScale`, `fscResolution` |
+| 288–345 | `parsing: PDB / mmCIF` | `parsePdb` and `parseCif`: model id, polymer chains, residue and non-H atom counts, ligands, mean B-factor and `CC_mask` |
+| 346–466 | `loading` | `loadFiles`: sorts dropped files by type and attaches them to jobs (or standalone cards without `job.json`); `afterLoad` |
+| 467–520 | `job graph` | `STAGES` (job type to stage), `stageOf`, `defaultFinal`, `pathTo` (final job and ancestors), `inflow` / `outflow` (counts on arrows), `PARAMS` (key parameters shown) |
+| 521–525 | `figure: shared bits` | Text measuring, clipping and the `<text>` helper |
+| 526–612 | `figure: FSC panel` | `fscPanel`: FSC curves, 0.143 line and the resolution label |
+| 613–696 | `figure: workflow` | `buildFigure`: one card per job on the path, arrows with counts and percent kept, images, FSC, model-fit card, footnote |
+| 697–754 | `UI` | Side panel: warnings, job list and details, FSC controls, image assignment, `render` |
+| 755–764 | `export` | Save SVG and PNG (300/600/1200 dpi) |
+| 765–776 | `projects` | Project JSON (`app`, `schemaVersion`), `openProject` |
+| 777–791 | `example data` | The synthetic example set (same as `tests/data/synth`) |
+| 792–859 | `events` | Buttons, inputs, drag and drop of files and folders |
 <!-- sections:end -->
 
 ## Where to change X
