@@ -241,6 +241,45 @@ suite('15_folder', async ({check, attempt, open, H, syn, EXP}) => {
       check('drop-flat-files-compat', JSON.stringify(c) === JSON.stringify(['J13']) && near(r, EXP.fsc_res_A[EXP.fsc_default], 0.006), c.join(',') + ' res=' + r);
     });
     await o.close();
+
+    // 10. Outer wrapper directory (tmpRoot/P99/J1..J300/job.json) via #dirIn and #drop (#69)
+    o = await open(); h = H(o.p);
+    await attempt('outer-wrapper-folder', async () => {
+      const tOuter0 = Date.now();
+      await o.p.setInputFiles('#dirIn', tmpRoot);
+      await o.p.waitForFunction(() => document.querySelectorAll('#jobList li').length === 300, null, {timeout: 5000});
+      const dirMs = Date.now() - tOuter0;
+      const dirJobs = await o.p.$$eval('#jobList li', els => els.length);
+      const dirWarns = await h.warnings();
+      const dirHint = (await o.p.$('#dropNote')) ? await h.text('#dropNote') : '';
+
+      await o.p.click('#clearBtn');
+      const hintCleared = (await o.p.$('#dropNote')) ? await h.text('#dropNote') : '';
+      const tDropOuter0 = Date.now();
+      await o.p.evaluate(({jobs}) => {
+        const mkFile = (name, txt) => ({isFile: true, isDirectory: false, name, file(cb) { cb(new File([txt], name)); }});
+        const mkDir = (name, children) => ({
+          isFile: false, isDirectory: true, name,
+          createReader() { let idx = 0; return {readEntries(cb) { const s = children.slice(idx, idx + 100); idx += s.length; cb(s); }}; },
+        });
+        const p99Kids = jobs.map(({uid, txt}) => mkDir(uid, [mkFile('job.json', txt), mkFile(uid + '_001_volume_map.mrc', 'not-mrc'), mkFile('events.json', '{corrupt')]));
+        p99Kids.push(mkDir('exports', [mkDir('J1', [mkFile('job.json', '{corrupt')])]), mkFile('J300_volume.mrc', 'not-mrc'));
+        const outer = mkDir('archive_wrapper', [mkDir('P99', p99Kids), mkDir('other_dir', [mkDir('J1', [mkFile('job.json', '{corrupt')])])]);
+        const ev = new Event('drop', {bubbles: true, cancelable: true});
+        Object.defineProperty(ev, 'dataTransfer', {value: {items: [{webkitGetAsEntry: () => outer}], files: []}});
+        document.getElementById('drop').dispatchEvent(ev);
+      }, {jobs: jobDocs});
+      await o.p.waitForFunction(() => document.querySelectorAll('#jobList li').length === 300, null, {timeout: 5000});
+      const dropOuterMs = Date.now() - tDropOuter0;
+      const dropJobs = await o.p.$$eval('#jobList li', els => els.length);
+      const dropWarns = await h.warnings();
+      const dropHintTxt = (await o.p.$('#dropNote')) ? await h.text('#dropNote') : '';
+
+      const ok = dirJobs === 300 && dirMs < 3000 && dirWarns.length === 0 && /Add files.*\.mrc/i.test(dirHint) &&
+        hintCleared === '' && dropJobs === 300 && dropOuterMs < 3000 && dropWarns.length === 0 && /Add files.*\.mrc/i.test(dropHintTxt) && o.errs.length === 0;
+      check('outer-wrapper-folder', ok, JSON.stringify({dirJobs, dirMs, dirWarns, dirHint, hintCleared, dropJobs, dropOuterMs, dropWarns, dropHintTxt, errs: o.errs}));
+    });
+    await o.close();
   } finally {
     fs.rmSync(tmpRoot, {recursive: true, force: true});
   }
