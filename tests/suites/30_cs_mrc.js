@@ -1,6 +1,6 @@
 // .cs row counts (NumPy header) and the MRC header: counts are cross-checked against the job document, never silently used.
 const fs = require('fs');
-const {suite} = require('../lib/harness');
+const {suite, near} = require('../lib/harness');
 
 function npyBuf(rows) {
   const d = "{'descr': [('uid', '<u8')], 'fortran_order': False, 'shape': (" + rows + ",), }";
@@ -156,6 +156,66 @@ suite('30_cs_mrc', async ({check, attempt, open, H, allJobs, syn, EXP}) => {
     check('cs-gt-sigil-and-malformed-groups',
       cards1.includes('J8') && cards2.includes('J8') && okW(w1) && okW(w2) && okDet(det1) && okDet(det2) && o.errs.length === 0,
       JSON.stringify({w1, w2, det1, det2, errs: o.errs}));
+  });
+  await attempt('pxx-and-cryosparc-prefix-cs-mrc', async () => {
+    const mkCtfCs = (rows, fitA) => {
+      const d = "{'descr': [('ctf/ctf_fit_to_A', '<f4')], 'fortran_order': False, 'shape': (" + rows + ",), }";
+      const hl = 118, pad = d.padEnd(hl - 1, ' ') + '\n', b = Buffer.alloc(10 + hl + rows * 4);
+      b[0] = 0x93; b.write('NUMPY', 1, 'ascii'); b[6] = 1; b[7] = 0; b.writeUInt16LE(hl, 8); b.write(pad, 10, 'ascii');
+      for (let i = 0; i < rows; i++) b.writeFloatLE(fitA, 10 + hl + i * 4);
+      return b;
+    };
+    await o.p.click('#clearBtn');
+    await h2.loadFiles(allJobs());
+    await h2.loadFiles([
+      {name: 'cryosparc_P1_J13_005_volume_map_sharp.mrc', mimeType: 'application/octet-stream', buffer: fs.readFileSync(syn('J13_map_sharp.mrc'))},
+      {name: 'P1_J13_fsc.txt', mimeType: 'text/plain', buffer: fs.readFileSync(syn('J13_fsc.txt'))},
+      {name: 'cryosparc_P1_J4_000_exposures_accepted.cs', mimeType: 'application/octet-stream', buffer: fs.readFileSync(syn('J4_000_exposures_accepted.cs'))},
+      {name: 'P1_J4_exposures_accepted.cs', mimeType: 'application/octet-stream', buffer: fs.readFileSync(syn('J4_exposures_accepted.cs'))},
+      {name: 'cryosparc_P1_J4_001_exposures_accepted.cs', mimeType: 'application/octet-stream', buffer: mkCtfCs(4390, 9.0)},
+      csPayload('cryosparc_P1_J8_002_particles_selected.cs', 800000),
+    ]);
+    await o.p.click('#jobList li[data-job="J4"]');
+    const det4 = await h2.text('#jobDetail'), w = await h2.warnings();
+    const c4 = await h2.cardText('J4'), c13 = await h2.cardText('J13'), c14 = await h2.cardText('J14');
+    const fscRes = parseFloat(await h2.text('#fscRes')), fscNote = await h2.text('#fscNote');
+    const mainOk = det4.includes('cryosparc_P1_J4_000_exposures_accepted.cs: 4,000 rows') &&
+      det4.includes('P1_J4_exposures_accepted.cs: 4,390 rows') &&
+      w.length === 2 &&
+      w.includes('cryosparc_P1_J4_000_exposures_accepted.cs has 4,000 rows, but J4 reports 4,390 in exposures_accepted (version 000). The figure uses the job document.') &&
+      w.includes('cryosparc_P1_J8_002_particles_selected.cs has 800,000 rows, but J8 reports 912,455 in particles_selected (version 002). The figure uses the job document.') &&
+      c4.includes('CTF fit ' + EXP.ctf.fit_median_A.toFixed(2) + ' Å') &&
+      c13.includes('Resolution ' + EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å') &&
+      !c14.includes('Resolution') &&
+      near(fscRes, EXP.fsc_res_A[EXP.fsc_default], 0.006) &&
+      fscNote.includes('box ' + EXP.fsc_box + ' px, ' + EXP.fsc_apix + ' Å/px from map cryosparc_P1_J13_005_volume_map_sharp.mrc');
+
+    const mkTplHdr = (box, apix) => {
+      const b = Buffer.alloc(1024);
+      b.writeInt32LE(box, 0); b.writeInt32LE(box, 4); b.writeInt32LE(10, 8); b.writeInt32LE(2, 12);
+      b.writeInt32LE(box, 28); b.writeInt32LE(box, 32); b.writeInt32LE(10, 36);
+      b.writeFloatLE(box * apix, 40); b.writeFloatLE(box * apix, 44); b.writeFloatLE(10 * apix, 48);
+      b.write('MAP ', 208, 'ascii'); b[212] = 0x44; b[213] = 0x44;
+      return b;
+    };
+    await o.p.click('#clearBtn');
+    await h2.loadFiles([
+      {name: 'P1_J8_templates_selected.mrc', mimeType: 'application/octet-stream', buffer: mkTplHdr(32, 2.12)},
+      {name: 'cryosparc_P1_J13_005_volume_map_sharp.mrc.gz', mimeType: 'application/gzip', buffer: fs.readFileSync(syn('J13_map_sharp.mrc.gz'))},
+    ]);
+    const preCards = await h2.cards(), preJ8 = preCards.includes('J8') ? await h2.cardText('J8') : '';
+    await h2.loadFiles(allJobs());
+    await h2.loadFiles([
+      {name: 'P1_J13_fsc.txt', mimeType: 'text/plain', buffer: fs.readFileSync(syn('J13_fsc.txt'))},
+    ]);
+    const postRes = parseFloat(await h2.text('#fscRes')), post13 = await h2.cardText('J13');
+    const gzReconcileOk = JSON.stringify(preCards) === JSON.stringify(['J8', 'J13']) &&
+      preJ8.startsWith('2D classification') &&
+      near(postRes, EXP.fsc_res_A[EXP.fsc_default], 0.006) &&
+      post13.includes('Resolution ' + EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å');
+
+    check('pxx-and-cryosparc-prefix-cs-mrc', mainOk && gzReconcileOk && o.errs.length === 0,
+      JSON.stringify({w, det4, c4, c13, c14, fscRes, fscNote, preCards, preJ8, postRes, errs: o.errs}));
   });
   await o.close();
 });

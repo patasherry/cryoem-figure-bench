@@ -198,4 +198,110 @@ suite('20_fsc', async ({check, attempt, open, H, allJobs, syn, EXP}) => {
     check('fsc-ymin-clip-and-halo', ok, JSON.stringify({r, pMain, pDual, errs: o.errs}));
   });
   await o.close();
+
+  // Pxx_Jyy_ / cryosparc_Pxx_Jyy_ prefix routing, #fscList job assignment & (not shown), multi-FSC stem disambiguation, and per-FSC box/apix/curve isolation (#68)
+  o = await open(); h = H(o.p);
+  await attempt('pxx-prefix-and-multi-fsc-assign', async () => {
+    const fs = require('fs');
+    // (a) Pxx_Jyy_ FSC + cryosparc_Pxx_Jyy_ .mrc attach to J13 even though finalUid = J14
+    await h.loadFiles(allJobs());
+    await h.loadFiles([
+      {name: 'P1_J13_fsc.txt', mimeType: 'text/plain', buffer: fs.readFileSync(syn('J13_fsc.txt'))},
+      {name: 'cryosparc_P1_J13_005_volume_map_sharp.mrc', mimeType: 'application/octet-stream', buffer: fs.readFileSync(syn('J13_map_sharp.mrc'))},
+    ]);
+    const c13a = await h.cardText('J13'), c14a = await h.cardText('J14'), noteA = await h.text('#fscNote');
+    const j13Panels = await o.p.$$eval('#paper svg g.card[data-job="J13"] g.fsc', x => x.length);
+    const j14Panels = await o.p.$$eval('#paper svg g.card[data-job="J14"] g.fsc', x => x.length);
+    const okA = c13a.includes('Resolution ' + EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å') &&
+      j13Panels === 1 && j14Panels === 0 && !c14a.includes('Resolution') &&
+      noteA.includes('P1_J13_fsc.txt → J13') && noteA.includes('from map cryosparc_P1_J13_005_volume_map_sharp.mrc');
+
+    // (b) #fscList reassigns two unprefixed XMLs to J11 and J13, disambiguates multi-FSC stems on one card, and preserves (not shown)
+    await o.p.click('#clearBtn');
+    const xmlRaw = fs.readFileSync(syn('J13_fsc_corrected.xml'), 'utf8');
+    const xmlHalf = xmlRaw.replace(/<x>([^<]+)<\/x>/g, (_, v) => '<x>' + (+v * 0.5).toFixed(6) + '</x>');
+    await h.loadFiles(allJobs());
+    await h.loadFiles([
+      {name: 'emd_a_fsc.xml', mimeType: 'application/xml', buffer: Buffer.from(xmlHalf)},
+      {name: 'emd_b_fsc.xml', mimeType: 'application/xml', buffer: Buffer.from(xmlRaw)},
+    ]);
+    const resHalfStr = (2 * EXP.fsc_res_A.fsc_noisesub).toFixed(2) + ' Å', resFullStr = EXP.fsc_res_A.fsc_noisesub.toFixed(2) + ' Å';
+    const c14Both = await h.cardText('J14');
+    if (!(await o.p.$('#fscList select[data-fsc="0"]'))) return check('pxx-prefix-and-multi-fsc-assign', false, 'missing #fscList');
+    await o.p.selectOption('#fscList select[data-fsc="0"]', 'J11');
+    await o.p.selectOption('#fscList select[data-fsc="1"]', 'J13');
+    const c11b = await h.cardText('J11'), c13b = await h.cardText('J13'), c14b = await h.cardText('J14');
+
+    // Unassign index 0 to (not shown), trigger afterLoad via another file upload + project round-trip -> stays (not shown)
+    await o.p.selectOption('#fscList select[data-fsc="0"]', '');
+    const noteUn = await h.text('#fscNote');
+    await h.loadFiles([syn('chimerax_final_fit.png')]);
+    const selAfterLoad = await o.p.$eval('#fscList select[data-fsc="0"]', s => s.value);
+    const c11Un = await h.cardText('J11'), c14Un = await h.cardText('J14');
+    const pjUn = await h.download('#projSave');
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'unassigned.json', mimeType: 'application/json', buffer: pjUn.buf});
+    await o.p.waitForTimeout(250);
+    const selAfterRt = await o.p.$eval('#fscList select[data-fsc="0"]', s => s.value);
+    const okB = c14Both.includes(resHalfStr) && c14Both.includes('emd_a_fsc') && c14Both.includes(resFullStr) && c14Both.includes('emd_b_fsc') &&
+      c11b.includes('Resolution ' + resHalfStr) && !c11b.includes('emd_a_fsc') &&
+      c13b.includes('Resolution ' + resFullStr) && !c13b.includes('emd_b_fsc') &&
+      !c14b.includes('Resolution') &&
+      noteUn.includes('emd_a_fsc.xml → (not shown)') && selAfterLoad === '' && selAfterRt === '' &&
+      !c11Un.includes(resHalfStr) && !c14Un.includes(resHalfStr);
+
+    // (c) Per-FSC isolated box/apix/curve overrides + #fscList click-to-focus + round-trip + legacy schemaVersion 1 S.fscUser fallback
+    await o.p.click('#clearBtn');
+    const mrc11 = Buffer.from(fs.readFileSync(syn('J13_map_sharp.mrc')));
+    mrc11.writeFloatLE(64 * 2.12, 40); mrc11.writeFloatLE(64 * 2.12, 44); mrc11.writeFloatLE(64 * 2.12, 48);
+    await h.loadFiles(allJobs());
+    await h.loadFiles([
+      {name: 'J11_map.mrc', mimeType: 'application/octet-stream', buffer: mrc11},
+      {name: 'J11_fsc.txt', mimeType: 'text/plain', buffer: fs.readFileSync(syn('J13_fsc.txt'))},
+      {name: 'J13_fsc.txt', mimeType: 'text/plain', buffer: fs.readFileSync(syn('J13_fsc.txt'))},
+    ]);
+    await o.p.fill('#fscBox', '64'); await o.p.press('#fscBox', 'Tab');
+    await o.p.fill('#fscApix', '1.06'); await o.p.press('#fscApix', 'Tab');
+    const c11c = await h.cardText('J11'), c13c = await h.cardText('J13');
+    await o.p.click('#fscList li[data-fsc="0"]');
+    const r0 = await res(o.p);
+    const st0 = await o.p.evaluate(() => ({
+      cur0: document.querySelector('#fscList li[data-fsc="0"]').classList.contains('cur'),
+      cur1: document.querySelector('#fscList li[data-fsc="1"]').classList.contains('cur'),
+      vBox: document.getElementById('fscBox').value, phBox: document.getElementById('fscBox').placeholder,
+      vApix: document.getElementById('fscApix').value, phApix: document.getElementById('fscApix').placeholder,
+    }));
+    await o.p.selectOption('#fscCurve', 'fsc_tightmask');
+    await o.p.click('#fscList li[data-fsc="1"]');
+    const r1 = await res(o.p), c1Val = await o.p.$eval('#fscCurve', s => s.value);
+    const b1Val = await o.p.$eval('#fscBox', e => e.value), a1Val = await o.p.$eval('#fscApix', e => e.value);
+    const svgBefore = await h.svg(), pjIso = await h.download('#projSave');
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'iso.json', mimeType: 'application/json', buffer: pjIso.buf});
+    await o.p.waitForTimeout(250);
+    const svgAfter = await h.svg(), c11Rt = await h.cardText('J11'), c13Rt = await h.cardText('J13');
+
+    // Legacy schemaVersion 1 project lacking per-FSC box/apix/curve falls back to S.fscUser
+    const leg = JSON.parse(pjIso.buf.toString('utf8'));
+    leg.fsc = [Object.assign({}, leg.fsc[1])];
+    delete leg.fsc[0].box; delete leg.fsc[0].apix; delete leg.fsc[0].curve;
+    leg.fscUser = {box: '64', apix: '2.12', curve: 'fsc_tightmask'};
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'legacy.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(leg))});
+    await o.p.waitForTimeout(250);
+    const rLeg = await res(o.p), cLeg = await o.p.$eval('#fscCurve', s => s.value);
+
+    const resJ11Default = (2 * EXP.fsc_res_A[EXP.fsc_default]).toFixed(2) + ' Å';
+    const resJ11Tight = (2 * EXP.fsc_res_A.fsc_tightmask).toFixed(2) + ' Å';
+    const okC = c11c.includes('Resolution ' + resJ11Default) && c13c.includes('Resolution ' + EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å') &&
+      st0.cur0 && !st0.cur1 && near(r0, 2 * EXP.fsc_res_A[EXP.fsc_default], 0.012) &&
+      st0.vBox === '' && st0.phBox === '64' && st0.vApix === '' && st0.phApix === '2.12' &&
+      near(r1, EXP.fsc_res_A[EXP.fsc_default], 0.006) && c1Val === EXP.fsc_default && b1Val === '64' && a1Val === '1.06' &&
+      svgAfter === svgBefore && c11Rt.includes('Resolution ' + resJ11Tight) && c13Rt.includes('Resolution ' + EXP.fsc_res_A[EXP.fsc_default].toFixed(2) + ' Å') &&
+      near(rLeg, 2 * EXP.fsc_res_A.fsc_tightmask, 0.012) && cLeg === 'fsc_tightmask';
+
+    check('pxx-prefix-and-multi-fsc-assign', okA && okB && okC && o.errs.length === 0,
+      JSON.stringify({okA, okB, okC, c13a, c14Both, c11b, c13b, noteUn, selAfterLoad, selAfterRt, c11c, c13c, st0, r0, r1, rLeg, errs: o.errs}));
+  });
+  await o.close();
 });
