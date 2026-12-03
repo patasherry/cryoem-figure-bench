@@ -255,37 +255,68 @@ function mrcHeader(buf) {
 }
 
 /* ---------- parsing: FSC ---------- */
-/* FSC text from the cryoSPARC [txt] link: a header row of column names, then numbers.
-   xKind 'k' = wave number (shell index, needs box and pixel size), 'freq' = spatial frequency in 1/A. */
+/* FSC text from the cryoSPARC [txt] link or tabular export: an optional (#-commented or plain) header row, then numbers.
+   xKind 'k' = wave number (shell index, needs box and pixel size), 'freq' = spatial frequency in 1/A (direct A columns are inverted). */
 function parseFscText(txt) {
-  const lines = txt.split(/\r?\n/).map(l => l.trim()).filter(l => l && !/^#/.test(l));
-  if (lines.length < 3) return null;
-  const split = l => l.split(/[\s,;]+/);
-  let names = null, rows = [];
-  lines.forEach(l => { const t = split(l); if (t.every(v => isFinite(+v) && v !== '')) rows.push(t.map(Number)); else if (!rows.length && !names) names = t; });
+  const unq = s => s.replace(/^(['"])(.*)\1$/, '$2').trim();
+  const split = l => /[,;]/.test(l) ? l.split(/[,;]/).map(s => s.trim()) : l.split(/\s+/);
+  const splitHdr = l => (/[\t,;]/.test(l) ? l.split(/\s*[\t,;]\s*/) : l.replace(/\s+(\([^)]+\)|\[[^\]]+\])/g, '$1').split(/\s+/)).map(unq).filter(Boolean);
+  const isNum = v => v !== '' && Number.isFinite(+v), isNonFin = v => /^[-+]?(?:inf(?:inity)?|nan)$/i.test(v);
+  let names = null, hdr = null, rows = [];
+  txt.split(/\r?\n/).forEach(raw => {
+    const l = raw.trim(); if (!l) return;
+    if (/^#/.test(l)) { if (!rows.length) { const ct = splitHdr(l.replace(/^#+\s*/, '')); if (ct.length >= 2 && !isNum(ct[0]) && !isNonFin(ct[0]) && !/^[-=_*]+$/.test(ct[0])) hdr = ct; } return; }
+    const t = split(l), hl = (names || hdr || []).length;
+    while (t.length > hl && t[t.length - 1] === '') t.pop();
+    if (isNum(t[0])) { if (t.slice(1).some(isNum)) rows.push(t.map(v => isNum(v) ? +v : NaN)); }
+    else if (!rows.length && !names && !isNonFin(t[0])) { const ht = splitHdr(l); if (ht.length >= 2) names = ht; }
+  });
+  if (!names && hdr) names = hdr;
   if (rows.length < 3) return null;
-  const nc = Math.min(...rows.map(r => r.length));
+  const nc = rows.reduce((m, r) => Math.max(m, r.length), 0);
   if (nc < 2) return null;
-  if (!names || names.length < nc) names = ['wave_number'].concat(Array.from({length: nc - 1}, (_, i) => i ? 'fsc_' + (i + 1) : 'fsc'));
+  const hasHdr = !!(names && names.length >= nc), h0 = hasHdr ? names[0].toLowerCase() : '';
+  const isWave = /wave|shell|^k$/.test(h0), isFreq = !isWave && /1\s*\/\s*(?:[aå]|res|d\b)|[aå]\s*\^?\s*-1|⁻¹|per_[aå]|inv|freq|spat/.test(h0);
+  const px = rows.filter(r => r[0] > 0).map(r => r[0]);
+  const isAng = !isWave && !isFreq && px.length >= 3 && ((/^res|angstrom|^d$|^[aå]$|_[aå]$|\([aå]\)|\[[aå]\]/.test(h0) && px.some(v => v > 1.5)) || (px[0] > 10 && px[0] > px[px.length - 1] && px.every((v, i) => !i || v <= px[i - 1])));
+  if (isAng) { rows = rows.filter(r => r[0] > 0).map(r => [1 / r[0], ...r.slice(1)]).sort((a, b) => a[0] - b[0]); if (rows.length < 3) return null; }
+  if (!hasHdr) names = ['wave_number'].concat(Array.from({length: nc - 1}, (_, i) => i ? 'fsc_' + (i + 1) : 'fsc'));
   const x = rows.map(r => r[0]), cols = {};
-  for (let c = 1; c < nc; c++) cols[names[c]] = rows.map(r => r[c]);
-  const h0 = names[0].toLowerCase();
-  const xKind = /wave|shell|^k$/.test(h0) ? 'k' : /freq|res|1\/a|inv/.test(h0) ? 'freq' : x.every(v => Number.isInteger(v)) ? 'k' : 'freq';
+  for (let c = 1; c < nc; c++) { let k = names[c], n = 2; while (cols[k]) k = names[c] + '_' + (n++); cols[k] = rows.map(r => c < r.length && Number.isFinite(r[c]) ? r[c] : NaN); }
+  const xKind = isWave ? 'k' : isFreq || isAng ? 'freq' : x.every(v => Number.isInteger(v)) ? 'k' : 'freq';
   return {x, xKind, cols};
 }
-/* EMDB-friendly FSC XML: <coordinate><x>freq 1/A</x><y>fsc</y></coordinate> */
+/* EMDB-friendly FSC XML: <fsc title="..."><coordinate><x>freq 1/A</x><y>fsc</y></coordinate></fsc> */
 function parseFscXml(txt) {
-  const x = [], y = [], re = /<coordinate>\s*<x>\s*([^<]+)<\/x>\s*<y>\s*([^<]+)<\/y>\s*<\/coordinate>/g; let m;
-  while ((m = re.exec(txt))) { x.push(+m[1]); y.push(+m[2]); }
-  if (x.length < 3 || x.some(v => !isFinite(v))) return null;
-  return {x, xKind: 'freq', cols: {fsc_corrected: y}};
+  const keyOf = a => {
+    const m = /\btitle\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(a || '');
+    const t = (m ? (m[1] ?? m[2]) : '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/\s+/g, ' ').trim();
+    if (!t || /corrected|noisesub|masked-corrected/i.test(t)) return 'fsc_corrected';
+    if (/tight/i.test(t)) return 'fsc_tightmask';
+    if (/loose/i.test(t)) return 'fsc_loosemask';
+    if (/spher/i.test(t)) return 'fsc_sphericalmask';
+    if (/unmasked|no[\s_-]*mask/i.test(t)) return 'fsc_nomask';
+    return t;
+  };
+  const blocks = [...txt.matchAll(/<fsc\b([^>]*)>([\s\S]*?)<\/fsc>/gi)];
+  const src = blocks.length ? blocks.map(b => [b[1], b[2]]) : [[((/<fsc\b([^>]*)/i.exec(txt)) || [])[1] || '', txt]];
+  let x = null; const cols = {};
+  for (const [attr, body] of src) {
+    const bx = [], by = [], re = /<coordinate[^>]*>\s*<x[^>]*>\s*([^<]+)<\/x>\s*<y[^>]*>\s*([^<]+)<\/y>\s*<\/coordinate>/gi; let m;
+    while ((m = re.exec(body))) { bx.push(+m[1]); by.push(+m[2]); }
+    if (bx.length < 3 || bx.some(v => !Number.isFinite(v)) || !by.some(Number.isFinite)) continue;
+    if (!x) x = bx; else if (bx.length !== x.length) continue;
+    let k = keyOf(attr), n = 2; while (cols[k]) k = keyOf(attr) + '_' + (n++);
+    cols[k] = by.map(v => Number.isFinite(v) ? v : NaN);
+  }
+  return x && Object.keys(cols).length ? {x, xKind: 'freq', cols} : null;
 }
 /* Which column is drawn by default. ASSUMPTION to verify against a real download: "noisesub"/"corrected" is the corrected curve. */
 const FSC_PREF = [/corrected|noisesub$|noisesub_true/i, /tight/i, /loose/i, /spher/i, /nomask/i];
 function defaultCurve(cols) { const ks = Object.keys(cols); for (const re of FSC_PREF) { const k = ks.find(n => re.test(n)); if (k) return k; } return ks[0]; }
 /* First shell where the curve falls from >= thr to < thr, interpolated linearly in x. Returns x at the crossing. */
 function fscCross(x, f, thr) {
-  for (let i = 1; i < f.length; i++) if (f[i - 1] >= thr && f[i] < thr) return x[i - 1] + (f[i - 1] - thr) / (f[i - 1] - f[i]) * (x[i] - x[i - 1]);
+  for (let i = 1; i < f.length; i++) if (Number.isFinite(x[i - 1]) && Number.isFinite(x[i]) && Number.isFinite(f[i - 1]) && Number.isFinite(f[i]) && f[i - 1] >= thr && f[i] < thr) return x[i - 1] + (f[i - 1] - thr) / (f[i - 1] - f[i]) * (x[i] - x[i - 1]);
   return null;
 }
 /* Box and pixel size for an FSC: typed values win, then the header of a map from the same job. */

@@ -54,8 +54,8 @@ The **Final job** menu starts at the newest completed refinement or post-process
 | `job.json` (cryoSPARC job document, optional) | Job id, type, title, status, parents, input connections, output groups and their counts, user-set parameters |
 | `.mrc`, `.mrcs`, `.map` (also `.gz`) | Header (first 1,024 uncompressed bytes): grid size, mode, pixel size (creates a standalone card when loaded without `job.json`) |
 | `.pdb`, `.ent`, `.cif`, `.mmcif` (also `.gz`) | Model/entry id, polymer chains, residue and non-H atom counts, ligands, mean B-factor (Å²), header `CC_mask` |
-| FSC `.txt`, `.csv`, `.tsv`, `.dat` (also `.gz`) | Wave number or spatial frequency and every FSC column |
-| FSC `.xml` (EMDB format, also `.gz`) | Spatial frequency (1/Å) and FSC |
+| FSC `.txt`, `.csv`, `.tsv`, `.dat` (also `.gz`) | Wave number, spatial frequency (1/Å) or resolution (Å) and every FSC column (including `#`-commented headers) |
+| FSC `.xml` (EMDB format, also `.gz`) | Spatial frequency (1/Å), FSC and `<fsc title>` curve name |
 | `.cs` | Row count from the NumPy header; median CTF fit (Å) and 5th–95th percentile defocus range (µm) from accepted exposure `.cs` files |
 | `.png`, `.jpg`, `.gif`, `.webp` | Shown on a job card or the model-fit card |
 | `.json` project | A project saved by this app |
