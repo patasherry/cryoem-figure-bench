@@ -324,43 +324,82 @@ function parsePdb(txt, name) {
       const el = l.slice(76, 78).trim() || an.replace(/^\d+/, '').slice(0, l[12] === ' ' ? 1 : 2).trim();
       if (/^[HD]$/i.test(el)) continue;
       if (r === 'ATOM') { chains.add(ch); res.add(rk); } else ligs.add(rn);
-      atoms++; const b = parseFloat(l.slice(60, 66)); if (isFinite(b) && b > 0) { bSum += b; bN++; }
+      atoms++; const b = parseFloat(l.slice(60, 66)); if (isFinite(b) && b >= 0) { bSum += b; bN++; }
     }
   }
-  return atoms ? {name, id: id || modelStem(name), chains: [...chains], residues: res.size, atoms, ligands: [...ligs], meanB: bN ? +(bSum / bN).toFixed(1) : null, cc} : null;
+  return atoms ? {name, id: id || modelStem(name), chains: [...chains], residues: res.size, atoms, ligands: [...ligs], meanB: bN && bSum > 0 ? +(bSum / bN).toFixed(1) : null, cc} : null;
 }
 function parseCif(txt, name) {
-  let id = '', cc = null, atoms = 0, bSum = 0, bN = 0, mod0 = null;
+  let id = '', cc = null, atoms = 0, bSum = 0, bN = 0, mod0 = null, gotAtoms = false;
   const chains = new Set(), res = new Set(), ligs = new Set(), seen = new Set();
   const em = /^_entry\.id\s+['"]?(\S+?)['"]?\s*$/m.exec(txt); if (em && !BAD_ID.test(em[1])) id = em[1];
-  const cm = /(?:_em_3d_fitting_list\.correlation_coeff_mask_to_data|\bCC_MASK)(?:\s*[:=]\s*|\s+)(-?\d+(?:\.\d+)?)/i.exec(txt); if (cm && isFinite(+cm[1])) cc = +cm[1];
-  const tok = l => { const o = [], re = /'([^']*)'|"([^"]*)"|(\S+)/g; let m; while ((m = re.exec(l))) o.push(m[1] ?? m[2] ?? m[3]); return o; };
+  const cm = /(?:^[ \t]*_em_3d_fitting_list\.correlation_coeff_mask_to_data|\bCC_MASK)[ \t]*(?:[:=][ \t]*|[ \t]+)['"]?(-?(?:\d+(?:\.\d+)?|\.\d+))['"]?(?=[ \t\r\n#]|$)/im.exec(txt); if (cm && isFinite(+cm[1])) cc = +cm[1];
+  const tok = l => { const o = [], re = /'((?:[^']|'(?!\s|$))*)'|"((?:[^"]|"(?!\s|$))*)"|(\S+)/g; let m; while ((m = re.exec(l))) { if (m[3] && m[3][0] === '#') break; o.push(m[1] ?? m[2] ?? m[3]); } return o; };
   const ls = txt.split(/\r?\n/);
   for (let i = 0; i < ls.length; i++) {
-    if (ls[i].trim() !== 'loop_') continue;
-    const cols = []; let j = i + 1;
-    while (j < ls.length && /^_atom_site\./.test(ls[j].trim())) { cols.push(ls[j].trim().slice(11)); j++; }
-    if (!cols.length) continue;
-    const idx = (...ks) => { for (const k of ks) { const p = cols.indexOf(k); if (p >= 0) return p; } return -1; };
-    const iG = idx('group_PDB'), iE = idx('type_symbol'), iA = idx('label_atom_id', 'auth_atom_id'), iC = idx('auth_comp_id', 'label_comp_id'),
-      iCh = idx('auth_asym_id', 'label_asym_id'), iS = idx('auth_seq_id', 'label_seq_id'), iI = idx('pdbx_PDB_ins_code'), iB = idx('B_iso_or_equiv'), iM = idx('pdbx_PDB_model_num');
-    for (; j < ls.length; j++) {
-      const s = ls[j].trim(); if (!s) continue; if (s === '#' || s === 'loop_' || s[0] === '_') break;
-      const t = tok(s); if (t.length < cols.length) continue;
-      if (iM >= 0) { if (mod0 == null) mod0 = t[iM]; else if (t[iM] !== mod0) continue; }
-      const r = iG >= 0 ? t[iG] : 'ATOM'; if (r !== 'ATOM' && r !== 'HETATM') continue;
-      const rn = iC >= 0 ? t[iC] : ''; if (!rn || WATER_RES.test(rn)) continue;
-      const ch = (iCh >= 0 && t[iCh] !== '.' && t[iCh] !== '?' ? t[iCh] : '') || '_';
-      const ins = iI >= 0 && t[iI] !== '.' && t[iI] !== '?' ? t[iI] : '';
-      const rk = ch + ':' + (iS >= 0 ? t[iS] : '') + ins, an = iA >= 0 ? t[iA] : '';
-      const ak = r + ':' + rk + ':' + an; if (seen.has(ak)) continue; seen.add(ak);
-      const el = iE >= 0 ? t[iE] : an.slice(0, 1); if (/^[HD]$/i.test(el)) continue;
-      if (r === 'ATOM') { chains.add(ch); res.add(rk); } else ligs.add(rn);
-      atoms++; const b = iB >= 0 ? parseFloat(t[iB]) : NaN; if (isFinite(b) && b > 0) { bSum += b; bN++; }
+    if (ls[i][0] === ';') { while (++i < ls.length && ls[i][0] !== ';'); continue; }
+    const s0 = ls[i].trim();
+    if (cc == null && /^_em_3d_fitting_list\.correlation_coeff_mask_to_data$/i.test(s0)) {
+      let k = i + 1; while (k < ls.length && (!ls[k].trim() || ls[k].trim()[0] === '#')) k++;
+      if (k < ls.length && ls[k][0] !== ';' && ls[k].trim()[0] !== '_' && !/^(?:loop_|data_|save_|stop_)(?:\s|$)/i.test(ls[k].trim())) {
+        const v = tok(ls[k].trim())[0] || ''; if (v !== '.' && v !== '?' && v !== '' && isFinite(+v)) cc = +v;
+      }
     }
-    i = j - 1; break;
+    if (!/^loop_(?:\s|$)/i.test(s0)) continue;
+    const hdrs = [], t = []; let j = i;
+    for (; j < ls.length; j++) {
+      if (j > i && ls[j][0] === ';') break;
+      const s = ls[j].trim(); if (!s) continue;
+      if (j > i && (s === '#' || /^(?:loop_|data_|save_|stop_)(?:\s|$)/i.test(s))) break;
+      if (s[0] === '#') continue;
+      const ts = tok(s); let k = j === i ? 1 : 0;
+      while (k < ts.length && ts[k][0] === '_') hdrs.push(ts[k++]);
+      if (k < ts.length) { if (k > 0) { for (; k < ts.length; k++) t.push(ts[k]); j++; } break; }
+    }
+    const nCol = hdrs.length, isFit = cc == null && nCol > 0 && hdrs.some(h => /^_em_3d_fitting_list\./i.test(h)), isAtom = !gotAtoms && nCol > 0 && hdrs.every(h => /^_atom_site\./i.test(h));
+    if (!isFit && !isAtom) { i = Math.max(i, j - 1); continue; }
+    const nextRows = onRow => {
+      while (t.length >= nCol) if (onRow(t.splice(0, nCol))) return;
+      for (; j < ls.length; j++) {
+        if (ls[j][0] === ';') {
+          const b = [ls[j].slice(1)];
+          while (++j < ls.length && ls[j][0] !== ';') b.push(ls[j]);
+          t.push(b.join('\n').trim());
+          if (j < ls.length && ls[j].length > 1) t.push(...tok(ls[j].slice(1)));
+        } else {
+          const s = ls[j].trim(); if (!s) continue;
+          if (s === '#' || s[0] === '_' || /^(?:loop_|data_|save_|stop_)(?:\s|$)/i.test(s)) break;
+          if (s[0] === '#') continue;
+          t.push(...tok(s));
+        }
+        while (t.length >= nCol) if (onRow(t.splice(0, nCol))) { j++; return; }
+      }
+    };
+    if (isFit) {
+      const ic = hdrs.findIndex(h => /^_em_3d_fitting_list\.correlation_coeff_mask_to_data$/i.test(h));
+      if (ic >= 0) nextRows(r => { const v = r[ic]; if (v !== '.' && v !== '?' && v !== '' && isFinite(+v)) cc = +v; return true; });
+    } else {
+      gotAtoms = true;
+      const cols = hdrs.map(h => h.slice(11).toLowerCase()), idx = (...ks) => { for (const k of ks) { const p = cols.indexOf(k.toLowerCase()); if (p >= 0) return p; } return -1; };
+      const iG = idx('group_PDB'), iE = idx('type_symbol'), iA = idx('label_atom_id', 'auth_atom_id'), iC = idx('auth_comp_id', 'label_comp_id'),
+        iCh = idx('auth_asym_id', 'label_asym_id'), iS = idx('auth_seq_id', 'label_seq_id'), iI = idx('pdbx_PDB_ins_code'), iB = idx('B_iso_or_equiv'), iM = idx('pdbx_PDB_model_num');
+      nextRows(r => {
+        if (iM >= 0) { if (mod0 == null) mod0 = r[iM]; else if (r[iM] !== mod0) return false; }
+        const g = iG >= 0 ? r[iG] : 'ATOM'; if (g !== 'ATOM' && g !== 'HETATM') return false;
+        const rn = iC >= 0 ? r[iC] : ''; if (!rn || WATER_RES.test(rn)) return false;
+        const ch = (iCh >= 0 && r[iCh] !== '.' && r[iCh] !== '?' ? r[iCh] : '') || '_';
+        const ins = iI >= 0 && r[iI] !== '.' && r[iI] !== '?' ? r[iI] : '';
+        const rk = ch + ':' + (iS >= 0 ? r[iS] : '') + ins, an = iA >= 0 ? r[iA] : '';
+        const ak = g + ':' + rk + ':' + an; if (seen.has(ak)) return false; seen.add(ak);
+        const el = iE >= 0 ? r[iE] : an.slice(0, 1); if (/^[HD]$/i.test(el)) return false;
+        if (g === 'ATOM') { chains.add(ch); res.add(rk); } else ligs.add(rn);
+        atoms++; const b = iB >= 0 ? parseFloat(r[iB]) : NaN; if (isFinite(b) && b >= 0) { bSum += b; bN++; }
+        return false;
+      });
+    }
+    i = Math.max(i, j - 1); if (gotAtoms && cc != null) break;
   }
-  return atoms ? {name, id: id || modelStem(name), chains: [...chains], residues: res.size, atoms, ligands: [...ligs], meanB: bN ? +(bSum / bN).toFixed(1) : null, cc} : null;
+  return atoms ? {name, id: id || modelStem(name), chains: [...chains], residues: res.size, atoms, ligands: [...ligs], meanB: bN && bSum > 0 ? +(bSum / bN).toFixed(1) : null, cc} : null;
 }
 
 /* ---------- loading ---------- */

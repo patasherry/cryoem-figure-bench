@@ -468,4 +468,104 @@ suite('55_local_files', async ({check, attempt, open, H, allJobs, syn, EXP}) => 
       JSON.stringify({c, t13, tf, r, wGz, wZip, errs: o.errs}));
   });
   await o.close();
+
+  // 10. mmCIF loop_ _em_3d_fitting_list CC_mask, wrapped/;...; _atom_site rows, and B = 0.00 mean B (#65)
+  o = await open(); h = H(o.p);
+  await attempt('cif-loop-cc-wrapped-and-zero-b', async () => {
+    const cifHdr = [
+      'loop_',
+      '_atom_site.group_PDB', '_atom_site.id', '_atom_site.type_symbol', '_atom_site.label_atom_id',
+      '_atom_site.label_alt_id', '_atom_site.auth_comp_id', '_atom_site.auth_asym_id',
+      '_atom_site.auth_seq_id', '_atom_site.pdbx_PDB_ins_code', '_atom_site.Cartn_x',
+      '_atom_site.Cartn_y', '_atom_site.Cartn_z', '_atom_site.occupancy',
+      '_atom_site.B_iso_or_equiv', '_atom_site.pdbx_PDB_model_num',
+    ];
+    // (a1) Synthetic .cif: loop_ _em_3d_fitting_list (id=1, cc=0.842), wrapped + ;...; _atom_site rows,
+    // 10 heavy atoms at B=0.00 + 10 heavy atoms at B=40.00 => 20 non-H atoms, 4 residues, mean B 20.0 Å², CC 0.84
+    const cifMixed = [
+      'data_9WRP', '_entry.id 9WRP',
+      'loop_', '_em_3d_fitting_list.id', '_em_3d_fitting_list.pdb_entry_id',
+      '_em_3d_fitting_list.details', '_em_3d_fitting_list.correlation_coeff_mask_to_data',
+      "1 9WRP 'Rigid-body and real-space fit' 0.842", '#',
+      ...cifHdr,
+      'ATOM 1 N N . ALA A 1 ? 1.000 0.000 0.000 1.00 0.00 1',
+      'ATOM 2 C CA . ALA A 1 ? 1.000 1.200 0.000 1.00 0.00 1',
+      'ATOM 3 C C . ALA A 1 ? 1.000 2.400 0.000 1.00 0.00 1',
+      'ATOM 4 O O . ALA A 1 ? 1.000 3.600 0.000 1.00 0.00 1',
+      'ATOM 5 C CB . ALA A 1 ? 1.000 4.800 0.000 1.00 0.00 1',
+      'ATOM 6 H H . ALA A 1 ? 0.500 0.000 0.500 1.00 30.00 1',
+      'ATOM 7 N N . GLY A 2 ? 3.000\n  0.000 0.000 1.00 0.00 1',
+      'ATOM 8 C CA . GLY A 2 ? 3.000\n  1.200 0.000 1.00 0.00 1',
+      'ATOM 9 C C . GLY A 2 ? 3.000\n  2.400 0.000 1.00 0.00 1',
+      'ATOM 10 O O . GLY A 2 ? 3.000\n  3.600 0.000 1.00 0.00 1',
+      'ATOM 11 N N . ALA B 1 ? 8.000 0.000\n  0.000 1.00 40.00 1',
+      'ATOM 12 C CA . ALA B 1 ? 8.000 1.200\n  0.000 1.00 40.00 1',
+      'ATOM 13 C C . ALA B 1 ? 8.000 2.400\n  0.000 1.00 40.00 1',
+      'ATOM 14 O O . ALA B 1 ? 8.000 3.600\n  0.000 1.00 40.00 1',
+      'ATOM 15 C CB A ALA B 1 ? 8.000 4.800\n  0.000 0.60 40.00 1',
+      'ATOM 16 C CB B ALA B 1 ? 8.400 4.800\n  0.300 0.40 90.00 1',
+      'ATOM 17 N N .\n;GLY\n;\nB 2 ? 10.000 0.000 0.000 1.00 40.00 1',
+      'ATOM 18 C CA . GLY B 2 ? 10.000\n  1.200 0.000 1.00 40.00 1',
+      'ATOM 19 C C . GLY B 2 ? 10.000\n  2.400 0.000 1.00 40.00 1',
+      'ATOM 20 O O . GLY B 2 ? 10.000\n  3.600 0.000 1.00 40.00 1',
+      'HETATM 21 MG MG . MG A 101 ? 5.000 5.000 1.000 1.00 0.00 1',
+      'HETATM 22 MG MG . MG B 101 ? 6.000 5.000\n  1.000 1.00 40.00 1',
+      'HETATM 23 O O . HOH A 201 ? 9.000 9.000 2.000 1.00 55.00 1',
+      'ATOM 24 C CA . ALA A 1 ? 0.000 0.000 0.000 1.00 99.00 2',
+      '#',
+    ].join('\n') + '\n';
+    await o.p.setInputFiles('#fileIn', {name: 'wrapped_zero_b.cif', mimeType: 'text/plain', buffer: Buffer.from(cifMixed)});
+    await o.p.waitForTimeout(200);
+    const tCif = await h.cardText('fit'), fitCc = await o.p.$eval('#fitCC', el => el.value), noteCif = await h.text('#pdbNote');
+
+    // (a2) Synthetic .pdb with mixed B=0.00 (2 atoms) + B=30.00 (2 atoms) => mean B 15.0 Å²
+    await o.p.click('#clearBtn');
+    const pdbMixed = [
+      'HEADER    SYNTHETIC ZERO-B TEST                   01-OCT-26   9ZRB',
+      'ATOM      1  N   GLY A   1       1.500   0.000   0.000  1.00  0.00           N',
+      'ATOM      2  CA  GLY A   1       1.500   1.200   0.000  1.00  0.00           C',
+      'ATOM      3  C   GLY A   1       1.500   2.400   0.000  1.00 30.00           C',
+      'ATOM      4  O   GLY A   1       1.500   3.600   0.000  1.00 30.00           O',
+      'END',
+    ].join('\n') + '\n';
+    await o.p.setInputFiles('#fileIn', {name: 'mixed_zero_b.pdb', mimeType: 'text/plain', buffer: Buffer.from(pdbMixed)});
+    await o.p.waitForTimeout(200);
+    const tPdbMixed = await h.cardText('fit');
+
+    // (b1) All-B=0.00 .cif (with '?' in loop_ _em_3d_fitting_list) => omits mean B and omits Map-model CC
+    await o.p.click('#clearBtn');
+    const cifZero = [
+      'data_9ZRO', '_entry.id 9ZRO',
+      'loop_ _em_3d_fitting_list.id _em_3d_fitting_list.correlation_coeff_mask_to_data',
+      '1 ?', '#',
+      ...cifHdr,
+      'ATOM 1 N N . GLY A 1 ? 1.000 0.000 0.000 1.00 0.00 1',
+      'ATOM 2 C CA . GLY A 1 ? 1.000 1.200 0.000 1.00 0.00 1',
+      'ATOM 3 C C . GLY A 1 ? 1.000\n  2.400 0.000 1.00 0.00 1',
+      'ATOM 4 O O . GLY A 1 ? 1.000\n  3.600 0.000 1.00 0.00 1',
+      '#',
+    ].join('\n') + '\n';
+    await o.p.setInputFiles('#fileIn', {name: 'all_zero_b.cif', mimeType: 'text/plain', buffer: Buffer.from(cifZero)});
+    await o.p.waitForTimeout(200);
+    const tCifZero = await h.cardText('fit'), ccZero = await o.p.$eval('#fitCC', el => el.value);
+
+    // (b2) All-B=0.00 .pdb => omits mean B
+    await o.p.click('#clearBtn');
+    const pdbZero = pdbMixed.replace(/30\.00/g, ' 0.00');
+    await o.p.setInputFiles('#fileIn', {name: 'all_zero_b.pdb', mimeType: 'text/plain', buffer: Buffer.from(pdbZero)});
+    await o.p.waitForTimeout(200);
+    const tPdbZero = await h.cardText('fit');
+
+    const ok = fitCc === '0.842' &&
+      tCif.includes('Model: 9WRP') && tCif.includes('2 chains (A, B)') &&
+      tCif.includes('4 residues') && tCif.includes('20 non-H atoms') &&
+      tCif.includes('Ligands: MG') && tCif.includes('mean B 20.0 Å²') &&
+      tCif.includes('Map-model CC 0.84') && !tCif.includes('Map-model CC 1.00') &&
+      noteCif.includes('4 residues, 20 non-H atoms') &&
+      tPdbMixed.includes('4 non-H atoms') && tPdbMixed.includes('mean B 15.0 Å²') &&
+      tCifZero.includes('4 non-H atoms') && !tCifZero.includes('mean B') && !tCifZero.includes('Map-model CC') && ccZero === '' &&
+      tPdbZero.includes('4 non-H atoms') && !tPdbZero.includes('mean B') && o.errs.length === 0;
+    check('cif-loop-cc-wrapped-and-zero-b', ok, JSON.stringify({fitCc, tCif, noteCif, tPdbMixed, tCifZero, ccZero, tPdbZero, errs: o.errs}));
+  });
+  await o.close();
 });
