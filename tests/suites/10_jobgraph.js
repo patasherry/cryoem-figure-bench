@@ -2,7 +2,7 @@
 const {suite, fits, overlaps} = require('../lib/harness');
 const jbuf = doc => ({name: doc.uid + '.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(doc))});
 const pairOverlaps = cards => { const out = []; for (let i = 0; i < cards.length; i++) for (let j = i + 1; j < cards.length; j++) if (overlaps(cards[i], cards[j])) out.push(cards[i].job + 'x' + cards[j].job); return out; };
-suite('10_jobgraph', async ({check, attempt, open, H, allJobs, jobFile, EXP}) => {
+suite('10_jobgraph', async ({check, attempt, open, H, syn, allJobs, jobFile, EXP}) => {
   const {p, close} = await open(); const h = H(p);
   await h.loadFiles(allJobs());
   await attempt('final-default', async () => { const v = await p.$eval('#finalSel', s => s.value); check('final-default', v === EXP.final, v); });
@@ -189,6 +189,84 @@ suite('10_jobgraph', async ({check, attempt, open, H, allJobs, jobFile, EXP}) =>
       t13.includes('Infinity -Infinity NaN literal') && edgesOk && strictProj &&
       wDir.length === 0 && JSON.stringify(cDir) === JSON.stringify(EXP.path) && o.errs.length === 0;
     check('job-json-infinity-nan', ok, 'wFile=' + wFile.join(';') + ' cFile=' + cFile.join(',') + ' t13=' + t13 + ' edges=' + edgesOk + ' strict=' + strictProj + ' wDir=' + wDir.join(';') + ' cDir=' + cDir.join(','));
+  });
+  await attempt('compact-preprocessing', async () => {
+    if (!(await o.p.$('#o-compactPrep'))) return check('compact-preprocessing', false, 'missing #o-compactPrep');
+    await o.p.click('#clearBtn');
+    o.errs.length = 0;
+    const defOff = !(await o.p.$eval('#o-compactPrep', e => e.checked));
+    await h2.loadFiles(allJobs().concat([syn('J4_exposures_accepted.cs'), syn('J7_2D_classes.png')]));
+    await o.p.waitForSelector('#imgList select[data-img="0"]');
+    const cardsOff = await h2.cards(), flow5Off = await h2.flowText('J5');
+
+    await o.p.check('#o-compactPrep');
+    const cardsOn = await h2.cards();
+    const wantCards = ['J1-J4'].concat(EXP.path.slice(4));
+    const lines14 = cardsOn.includes('J1-J4') ? await o.p.$$eval('#paper svg g.card[data-job="J1-J4"] text', ts => ts.map(t => t.textContent)) : [];
+    const t14 = lines14.join(' | ');
+    const flow5On = await h2.flowText('J5');
+    let allFlowsSame = flow5On === '4,390 micrographs (91.2%)' && flow5On === flow5Off;
+    for (const [edge, n] of Object.entries(EXP.edge_counts)) {
+      const ft = await h2.flowText(edge.split('>')[1]);
+      if (!(ft && ft.replace(/,/g, '').includes(String(n)))) allFlowsSame = false;
+    }
+
+    // Custom label on J2 + geometry at 183 mm and 89 mm (including media reassigned to J4)
+    const sel2 = '#jobList li[data-job="J2"] input.jobLabel';
+    await o.p.fill(sel2, 'MotionCor2'); await o.p.press(sel2, 'Tab');
+    const tLabeled = await h2.cardText('J1-J4');
+    await o.p.fill(sel2, ''); await o.p.press(sel2, 'Tab');
+
+    const svg183 = await h2.exportSvg(), m183 = await h2.svgBoxes(svg183), ov183 = pairOverlaps(m183.cards);
+    await o.p.selectOption('#o-widthMM', '89');
+    const svg89 = await h2.exportSvg(), m89 = await h2.svgBoxes(svg89), ov89 = pairOverlaps(m89.cards);
+    await o.p.selectOption('#imgList select[data-img="0"]', 'J4');
+    const svg89Img = await h2.exportSvg(), m89Img = await h2.svgBoxes(svg89Img), ov89Img = pairOverlaps(m89Img.cards);
+    const t89Img = await h2.cardText('J1-J4');
+    await o.p.selectOption('#imgList select[data-img="0"]', 'J7');
+    await o.p.selectOption('#o-widthMM', '183');
+
+    // Side branches stay separate; project JSON round-trip preserves compact card
+    await o.p.check('#o-showSide');
+    const cardsSide = await h2.cards();
+    await o.p.uncheck('#o-showSide');
+    const svgBefore = await h2.svg(), saved = await h2.download('#projSave');
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: saved.name, mimeType: 'application/json', buffer: saved.buf});
+    await o.p.waitForSelector('#paper svg g.card[data-job="J1-J4"]');
+    const svgAfter = await h2.svg(), optAfter = await o.p.$eval('#o-compactPrep', e => e.checked);
+
+    // Unchecking restores individual J1..J4 cards; single prep job stays J1 (not J1-J1)
+    await o.p.uncheck('#o-compactPrep');
+    const cardsRestored = await h2.cards();
+    await o.p.check('#o-compactPrep');
+    await o.p.click('#clearBtn');
+    await h2.loadFiles([
+      jbuf({uid: 'J1', type: 'import_movies', title: 'Import', status: 'completed', parents: [], input_slot_groups: [],
+        output_result_groups: [{name: 'imported_movies', type: 'exposure', num_items: 500, passthrough: false}]}),
+      jbuf({uid: 'J2', type: 'blob_picker_gpu', title: 'Picker', status: 'completed', parents: ['J1'],
+        input_slot_groups: [{name: 'micrographs', type: 'exposure', connections: [{job_uid: 'J1', group_name: 'imported_movies', type: 'exposure'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 50000, passthrough: false}]}),
+    ]);
+    await o.p.waitForSelector('#paper svg g.card');
+    const singlePrepCards = await h2.cards();
+    await o.p.uncheck('#o-compactPrep');
+
+    const idsOwnLines = ['J1', 'J2', 'J3', 'J4'].every(u => lines14.some(l => l.startsWith(u + ' · ')));
+    const noZeroGroup = !/incomplete|(?<![.\d])0(?![.\d])/i.test(t14);
+    const geomOk = m183.clipped.length === 0 && ov183.length === 0 && m183.cards.every(c => fits(c, m183.root, 2)) &&
+      m89.clipped.length === 0 && ov89.length === 0 && m89.cards.every(c => fits(c, m89.root, 2)) &&
+      m89Img.clipped.length === 0 && ov89Img.length === 0 && m89Img.cards.every(c => fits(c, m89Img.root, 2));
+    const cOff = JSON.stringify(cardsOff) === JSON.stringify(EXP.path), cOn = JSON.stringify(cardsOn) === JSON.stringify(wantCards);
+    const m4812 = t14.includes('4,812 micrographs'), a4390 = t14.includes('4,390 accepted'), p053 = t14.includes('0.53 Å/px'), ctf = /CTF fit 3\.76 Å/.test(t14);
+    const lbl = tLabeled.includes('J2 · MotionCor2') && tLabeled.includes('4,390 accepted'), s89 = svg89.includes('4,390 accepted'), i89 = t89Img.includes('4,390 accepted');
+    const sideOk = cardsSide.includes('J1-J4') && EXP.side.every(u => cardsSide.includes(u)), restOk = JSON.stringify(cardsRestored) === JSON.stringify(EXP.path), singOk = JSON.stringify(singlePrepCards) === JSON.stringify(['J1', 'J2']);
+    const ok = defOff && cOff && cOn && idsOwnLines && m4812 && a4390 && p053 && ctf && noZeroGroup &&
+      allFlowsSame && lbl && s89 && i89 && geomOk && sideOk && optAfter && svgAfter === svgBefore &&
+      restOk && singOk && o.errs.length === 0;
+    check('compact-preprocessing', ok, JSON.stringify({
+      defOff, cOff, cOn, idsOwnLines, m4812, a4390, p053, ctf, noZeroGroup, allFlowsSame, lbl, s89, i89, geomOk, sideOk, optAfter, sameSvg: svgAfter === svgBefore, restOk, singOk, errs: o.errs
+    }));
   });
   await o.close();
 });

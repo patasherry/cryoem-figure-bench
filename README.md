@@ -24,7 +24,7 @@ Click **Add files** (or drag files onto the page) to upload local `.mrc`/`.map` 
 
 **2. Choose the final job**
 
-The **Final job** menu starts at the newest completed refinement or post-processing job. The figure shows that job and every job that led to it, oldest first. Other jobs (dead ends, test runs) are hidden and counted in a footnote; tick **Show side branches** to see them dashed and grey. Type a short label next to any job in the **Jobs** list (for example `C2, masked`) to replace its title on the card while keeping the job id; clear the box to restore the default title.
+The **Final job** menu starts at the newest completed refinement or post-processing job. The figure shows that job and every job that led to it, oldest first. Other jobs (dead ends, test runs) are hidden and counted in a footnote; tick **Show side branches** to see them dashed and grey. Type a short label next to any job in the **Jobs** list (for example `C2, masked`) to replace its title on the card while keeping the job id; clear the box to restore the default title. Under **Figure**, tick **Compact preprocessing** to draw consecutive import, motion correction, CTF estimation and exposure curation steps on the path as one card listing each step with its count.
 
 **3. Add the extras**
 
