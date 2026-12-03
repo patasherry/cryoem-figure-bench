@@ -198,4 +198,88 @@ suite('20_fsc', async ({check, attempt, open, H, allJobs, syn, EXP}) => {
     check('fsc-ymin-clip-and-halo', ok, JSON.stringify({r, pMain, pDual, errs: o.errs}));
   });
   await o.close();
+
+  // #-commented FSC header with a nan cell, direct Angstrom Resolution_A column, and EMDB <fsc title="..."> (#64)
+  o = await open(); h = H(o.p);
+  await attempt('commented-header-fsc', async () => {
+    const L = Math.log(1 / 0.143 - 1), fscAt = (k, r, w) => (1 / (1 + Math.exp((k - (EXP.fsc_box * EXP.fsc_apix / r - L * w)) / w))).toFixed(6);
+    const rows = Array.from({length: 32}, (_, i) => {
+      const k = i + 0.5;
+      return k + '\t' + (i === 0 ? 'nan' : fscAt(k, 3.40, 1.6)) + '\t' + fscAt(k, 2.65, 1.3);
+    });
+    const commentedTsv = '# CryoSPARC FSC export\n# wave_number\tfsc_nomask\tfsc_noisesub\n' + rows.join('\n') + '\n';
+    await h.loadFiles(allJobs().concat([syn('J13_map_sharp.mrc')]));
+    await o.p.setInputFiles('#fileIn', [{name: 'J13_commented_fsc.tsv', mimeType: 'text/tab-separated-values', buffer: Buffer.from(commentedTsv)}]);
+    await o.p.waitForTimeout(250);
+    const cur = await o.p.$eval('#fscCurve', s => s.value), r = await res(o.p), card = await h.cardText('J13');
+    await o.p.selectOption('#fscCurve', 'fsc_nomask');
+    const rNo = await res(o.p);
+    const pj = await h.download('#projSave');
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'p64.json', mimeType: 'application/json', buffer: pj.buf});
+    await o.p.waitForTimeout(250);
+    const rNoRt = await res(o.p);
+    // CSV with #-header and empty ,, cell must pad NaN rather than shifting columns
+    const csvRows = Array.from({length: 32}, (_, i) => (i + 0.5) + ',' + (i === 0 ? '' : fscAt(i + 0.5, 3.40, 1.6)) + ',' + fscAt(i + 0.5, 2.65, 1.3));
+    const commentedCsv = '# wave_number,fsc_nomask,fsc_noisesub\n' + csvRows.join('\n') + '\n';
+    await o.p.click('#clearBtn');
+    await h.loadFiles(allJobs().concat([syn('J13_map_sharp.mrc')]));
+    await o.p.setInputFiles('#fileIn', [{name: 'J13_commented_fsc.csv', mimeType: 'text/csv', buffer: Buffer.from(commentedCsv)}]);
+    await o.p.waitForTimeout(250);
+    const curCsv = await o.p.$eval('#fscCurve', s => s.value), rCsv = await res(o.p);
+    check('commented-header-fsc', cur === 'fsc_noisesub' && near(r, 2.65, 0.01) && card.includes('fsc_noisesub') &&
+      near(rNo, 3.40, 0.02) && near(rNoRt, 3.40, 0.02) && curCsv === 'fsc_noisesub' && near(rCsv, 2.65, 0.01) && o.errs.length === 0,
+      JSON.stringify({cur, r, rNo, rNoRt, curCsv, rCsv, card, errs: o.errs}));
+  });
+  await o.close();
+
+  o = await open(); h = H(o.p);
+  await attempt('angstrom-column-fsc', async () => {
+    const fs = require('fs');
+    const xml = fs.readFileSync(syn('J13_fsc_corrected.xml'), 'utf8');
+    const pts = [...xml.matchAll(/<coordinate>\s*<x>\s*([^<]+)<\/x>\s*<y>\s*([^<]+)<\/y>\s*<\/coordinate>/g)];
+    const resATsv = 'Resolution_A\tfsc_corrected\n' + pts.filter(m => +m[1] > 0).map(m => (1 / +m[1]).toFixed(6) + '\t' + m[2].trim()).join('\n') + '\n';
+    await h.loadFiles(allJobs());
+    await o.p.setInputFiles('#fileIn', [{name: 'J13_resA_fsc.tsv', mimeType: 'text/tab-separated-values', buffer: Buffer.from(resATsv)}]);
+    await o.p.waitForTimeout(250);
+    const cur = await o.p.$eval('#fscCurve', s => s.value), r = await res(o.p), card = await h.cardText('J13');
+    const axErr = checkTopAxis(parseFscSvg((await h.download('#saveSvg')).buf.toString()));
+    // Inverse-Angstrom header containing "Resolution" (1/A) must stay spatial frequency without double-inversion
+    const invATsv = 'Resolution (1/A)\tfsc_corrected\n' + pts.map(m => m[1].trim() + '\t' + m[2].trim()).join('\n') + '\n';
+    await o.p.click('#clearBtn');
+    await h.loadFiles(allJobs());
+    await o.p.setInputFiles('#fileIn', [{name: 'J13_invA_fsc.tsv', mimeType: 'text/tab-separated-values', buffer: Buffer.from(invATsv)}]);
+    await o.p.waitForTimeout(250);
+    const rInv = await res(o.p);
+    check('angstrom-column-fsc', cur === 'fsc_corrected' && near(r, 2.64, 0.01) && card.includes('Resolution 2.64 Å') && !axErr && near(rInv, 2.64, 0.01) && o.errs.length === 0,
+      JSON.stringify({cur, r, rInv, axErr, card, errs: o.errs}));
+  });
+  await o.close();
+
+  o = await open(); h = H(o.p);
+  await attempt('xml-title-curve', async () => {
+    const fs = require('fs');
+    const baseXml = fs.readFileSync(syn('J13_fsc_corrected.xml'), 'utf8');
+    const tightXml = baseXml.replace(/title="[^"]*"/, 'title="cryoSPARC GSFSC Tight Mask"');
+    await h.loadFiles(allJobs());
+    await o.p.setInputFiles('#fileIn', [{name: 'J13_emd_tight.xml', mimeType: 'application/xml', buffer: Buffer.from(tightXml)}]);
+    await o.p.waitForTimeout(250);
+    const curTight = await o.p.$eval('#fscCurve', s => s.value), rTight = await res(o.p), cardTight = await h.cardText('J13');
+
+    await o.p.click('#clearBtn');
+    await h.loadFiles(allJobs().concat([syn('J13_fsc_corrected.xml')]));
+    const curCorr = await o.p.$eval('#fscCurve', s => s.value), rCorr = await res(o.p);
+
+    const c1Xml = baseXml.replace(/title="[^"]*"/, 'title="C1_FSC"');
+    await o.p.click('#clearBtn');
+    await h.loadFiles(allJobs());
+    await o.p.setInputFiles('#fileIn', [{name: 'J13_emd_c1.xml', mimeType: 'application/xml', buffer: Buffer.from(c1Xml)}]);
+    await o.p.waitForTimeout(250);
+    const curC1 = await o.p.$eval('#fscCurve', s => s.value);
+
+    check('xml-title-curve', curTight === 'fsc_tightmask' && near(rTight, 2.64, 0.01) && cardTight.includes('fsc_tightmask') &&
+      curCorr === 'fsc_corrected' && near(rCorr, 2.64, 0.01) && curC1 === 'C1_FSC' && o.errs.length === 0,
+      JSON.stringify({curTight, rTight, curCorr, rCorr, curC1, errs: o.errs}));
+  });
+  await o.close();
 });
