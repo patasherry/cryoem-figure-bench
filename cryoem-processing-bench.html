@@ -117,7 +117,7 @@ aside h2:first-child{margin-top:0}
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtN = n => n == null || !isFinite(n) ? '–' : Math.round(n).toLocaleString('en-US');
-const fmtPct = x => !isFinite(x) ? '' : (x >= 99.95 ? '100' : x.toFixed(1)) + '%';
+const fmtPct = x => !isFinite(x) ? '' : (x >= 99.95 && x <= 100.05 ? '100' : x.toFixed(1)) + '%';
 const uidNum = u => { const m = /^J(\d+)$/.exec(u || ''); return m ? +m[1] : NaN; };
 const jobPrefix = name => { const m = /(?:^|[\/\\])(J\d+)_/.exec(name); return m ? m[1] : null; };
 const toast = msg => { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600); };
@@ -617,7 +617,7 @@ function inflow(j) {
 /* Output groups of the main type of a job, and which of them a job on the path consumed. */
 function outflow(j, onPath) {
   const used = new Set(); Object.values(S.jobs).forEach(k => { if (onPath.has(k.uid)) connections(k).forEach(c => { if (c.job_uid === j.uid) used.add(c.group_name); }); });
-  const gs = j.output_result_groups.filter(g => g && !g.passthrough && typeof g.num_items === 'number' && isFinite(g.num_items) && g.num_items >= 0);
+  const gs = j.output_result_groups.filter(g => g && g.passthrough !== true && typeof g.num_items === 'number' && isFinite(g.num_items) && g.num_items >= 0);
   const typ = gs.some(g => g.type === 'particle') ? 'particle' : gs.some(g => g.type === 'exposure') ? 'exposure' : gs.some(g => g.type === 'template') ? 'template' : '';
   return gs.filter(g => g.type === typ && g.num_items > 0 && !(typ === 'particle' && /^templates?_/i.test(g.name || ''))).map(g => ({name: g.name || '', type: g.type, n: g.num_items, used: used.has(g.name)}));
 }
@@ -731,19 +731,25 @@ function buildFigure() {
   const fit = S.images.filter(im => im.job === 'fit'), hasFit = !!(fit.length || S.fit.cc !== '' || S.fit.model || S.pdb);
   if (!S.finalUid && !hasFit) return null;
   const P = S.finalUid ? pathTo(S.finalUid) : {jobs: [], missing: []}, onPath = new Set(P.jobs);
-  let list = P.jobs.slice();
-  if (opt.showSide) list = Object.keys(S.jobs).sort((a, b) => cmpJob(S.jobs[a], S.jobs[b]));
-  let y = pad, s = '', prevN = {};
+  const sideJobs = opt.showSide ? Object.keys(S.jobs).filter(u => !onPath.has(u)).sort((a, b) => cmpJob(S.jobs[a], S.jobs[b])) : [];
+  let y = pad, s = '', prevN = {}, prevUid = null;
   const cw = W - 2 * pad, lh = fs * 1.35;
-  const card = (uid, idx) => {
+  const parentBase = (p, typ) => {
+    if (!p || !typ) return 0;
+    const mg = p.manual && p.output_result_groups[0], pinf = mg ? {typ: mg.type, n: isFinite(mg.num_items) ? mg.num_items : null} : inflow(p);
+    if (pinf.typ === typ && pinf.n > 0) return pinf.n;
+    return outflow(p, onPath).filter(g => g.type === typ).reduce((a, g) => a + g.n, 0);
+  };
+  const card = uid => {
     const j = S.jobs[uid], st = stageOf(j), side = !onPath.has(uid), col = side ? '#bbbbbb' : STAGE_COL[st] || '#999';
     const imgs = S.images.filter(im => im.job === uid), fscs = S.fsc.filter(f => f.job === uid);
     const media = imgs.length || fscs.length, tw = media ? cw * 0.5 : cw - 12;
     const lines = [[st, fs * 1.05, true], [uid + ' · ' + (((S.labels && S.labels[uid]) || '').trim() || j.title || j.type) + (j.status && j.status !== 'completed' ? ' (' + j.status + ')' : ''), fs, false]];
-    const mg = j.manual && j.output_result_groups[0], inf = mg ? {typ: mg.type, n: isFinite(mg.num_items) ? mg.num_items : null} : inflow(j);
+    const cs = connections(j), mg = j.manual && j.output_result_groups[0], inf = mg ? {typ: mg.type, n: isFinite(mg.num_items) ? mg.num_items : null} : inflow(j);
     const of = outflow(j, onPath);
-    if (j.manual) { if (idx === 0 && inf.n != null) lines.push([fmtN(inf.n) + ' ' + unit(inf.typ), fs * 0.9, false]); }
+    if (j.manual) { if ((!prevUid || !cs.some(c => S.jobs[c.job_uid])) && inf.n != null) lines.push([fmtN(inf.n) + ' ' + unit(inf.typ), fs * 0.9, false]); }
     else if (of.length > 1 || (of.length === 1 && /select|curate|class|hetero|abinit/.test(j.type))) lines.push([of.slice(0, 4).map(g => shortGroup(g.name) + ' ' + fmtN(g.n) + (g.used ? ' ✓' : '')).join(' · '), fs * 0.9, false]);
+    else if (inf.n == null && of.length === 1 && !of[0].used) lines.push([fmtN(of[0].n) + ' ' + unit(of[0].type), fs * 0.9, false]);
     if (opt.showParams) { const pl = paramLine(j); if (pl) lines.push([pl, fs * 0.9, false]); }
     fscs.forEach(f => { const c = f.cols[S.fscUser.curve] ? S.fscUser.curve : defaultCurve(f.cols), r = fscResolution(f, c); lines.push([r.res ? 'Resolution ' + r.res.toFixed(2) + ' Å (FSC 0.143, ' + c + ')' : 'Resolution not reported: ' + r.why, fs, !!r.res]); });
     if (st === 'CTF estimation' || st === 'Exposure curation') {
@@ -765,12 +771,22 @@ function buildFigure() {
     const ims = imgs.map(im => { const h = Math.min(fs * 13, mw * im.h / im.w); mh += h + 4; return {im, h, w: h * im.w / im.h}; });
     if (fscs.length) mh += fs * 14 * fscs.length;
     const h = Math.max(textH, mh + 8);
-    // arrow with the inflow count
-    if (idx > 0) {
+    // arrow with the inflow count, or parent provenance header for side/disconnected cards
+    if (prevUid) {
       const ax = pad + 18, y1 = y - gap + 2, y2 = y - 2;
-      s += '<line x1="' + ax + '" x2="' + ax + '" y1="' + y1.toFixed(2) + '" y2="' + (y2 - 4).toFixed(2) + '" stroke="#000" stroke-width="0.75"/><path d="M' + (ax - 3) + ' ' + (y2 - 5).toFixed(2) + 'L' + ax + ' ' + y2.toFixed(2) + 'L' + (ax + 3) + ' ' + (y2 - 5).toFixed(2) + 'Z"/>';
-      if (inf.n != null) { const prev = prevN[inf.typ], pct = prev ? ' (' + fmtPct(inf.n / prev * 100) + ')' : '';
-        s += T(ax + 8, (y1 + y2) / 2 + fs * 0.35, fmtN(inf.n) + ' ' + unit(inf.typ) + pct, fs, ' class="flow" data-job="' + uid + '"'); }
+      const hasArrow = prevUid !== 'fit' && (!onPath.has(prevUid) === side) && (cs.some(c => c.job_uid === prevUid) || j.parents.includes(prevUid));
+      if (hasArrow) {
+        s += '<line x1="' + ax + '" x2="' + ax + '" y1="' + y1.toFixed(2) + '" y2="' + (y2 - 4).toFixed(2) + '" stroke="' + (side ? '#888' : '#000') + '" stroke-width="0.75"/><path d="M' + (ax - 3) + ' ' + (y2 - 5).toFixed(2) + 'L' + ax + ' ' + y2.toFixed(2) + 'L' + (ax + 3) + ' ' + (y2 - 5).toFixed(2) + 'Z"' + (side ? ' fill="#888"' : '') + '/>';
+        if (inf.n != null) { const prev = side ? parentBase(S.jobs[prevUid], inf.typ) : prevN[inf.typ], pct = prev > 0 ? ' (' + fmtPct(inf.n / prev * 100) + ')' : '';
+          s += T(ax + 8, (y1 + y2) / 2 + fs * 0.35, clip(fmtN(inf.n) + ' ' + unit(inf.typ) + pct, fs, W - ax - 8 - pad, false), fs, ' class="flow" data-job="' + uid + '"' + (side ? ' fill="#666"' : '')); }
+      } else if (inf.n != null) {
+        const infCs = cs.filter(c => inf.typ && c.type.indexOf(inf.typ) === 0 && S.jobs[c.job_uid] && outGroup(S.jobs[c.job_uid], c.group_name) && isFinite(outGroup(S.jobs[c.job_uid], c.group_name).num_items));
+        const pUids = [...new Set((infCs.length ? infCs : cs.filter(c => S.jobs[c.job_uid])).map(c => c.job_uid))];
+        if (pUids.length) {
+          const base = pUids.reduce((a, u) => a + parentBase(S.jobs[u], inf.typ), 0), pct = base > 0 ? ' (' + fmtPct(inf.n / base * 100) + ')' : '';
+          s += T(pad + 12, y - fs * 0.65, clip('from ' + pUids.join(' + ') + ': ' + fmtN(inf.n) + ' ' + unit(inf.typ) + pct, fs, W - pad * 2 - 12, false), fs, ' class="flow" data-job="' + uid + '"' + (side ? ' fill="#666"' : ''));
+        }
+      }
     }
     if (inf.n != null && !side) prevN[inf.typ] = inf.n;
     s += '<g class="card" data-job="' + uid + '"><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="' + cw + '" height="' + h.toFixed(2) + '" rx="4" fill="#fff" stroke="' + (side ? '#cccccc' : '#000') + '" stroke-width="0.5"' + (side ? ' stroke-dasharray="2 2"' : '') + '/>';
@@ -780,9 +796,9 @@ function buildFigure() {
     let my = y + 4; const mx = pad + 12 + tw + 6;
     ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + mx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
     fscs.forEach(f => { s += fscPanel(f, mx, my, Math.min(mw, fs * 22), fs * 14); my += fs * 14; });
-    s += '</g>'; y += h + gap;
+    s += '</g>'; y += h + gap; prevUid = uid;
   };
-  list.forEach(card);
+  P.jobs.forEach(card);
   if (hasFit) {
     const ftw = fit.length ? cw * 0.5 : cw - 16, fmw = cw - ftw - 24, fmx = pad + 12 + ftw + 6;
     const ims = fit.map(im => { const h = Math.min(fs * 16, fmw * im.h / im.w); return {im, h, w: h * im.w / im.h}; });
@@ -797,12 +813,13 @@ function buildFigure() {
     if (S.fit.cc !== '' && isFinite(+S.fit.cc)) lines.push(['Map-model CC ' + (+S.fit.cc).toFixed(2), fs, false]);
     if (S.fit.note) lines.push([S.fit.note, fs * 0.9, false]);
     const h = Math.max(lines.length * lh + fs * 0.8, ims.reduce((a, o) => a + o.h + 4, 0) + 8), ax = pad + 18;
-    if (list.length) s += '<line x1="' + ax + '" x2="' + ax + '" y1="' + (y - gap + 2).toFixed(2) + '" y2="' + (y - 6).toFixed(2) + '" stroke="#000" stroke-width="0.75"/><path d="M' + (ax - 3) + ' ' + (y - 7).toFixed(2) + 'L' + ax + ' ' + (y - 2).toFixed(2) + 'L' + (ax + 3) + ' ' + (y - 7).toFixed(2) + 'Z"/>';
+    if (P.jobs.length) s += '<line x1="' + ax + '" x2="' + ax + '" y1="' + (y - gap + 2).toFixed(2) + '" y2="' + (y - 6).toFixed(2) + '" stroke="#000" stroke-width="0.75"/><path d="M' + (ax - 3) + ' ' + (y - 7).toFixed(2) + 'L' + ax + ' ' + (y - 2).toFixed(2) + 'L' + (ax + 3) + ' ' + (y - 7).toFixed(2) + 'Z"/>';
     s += '<g class="card" data-job="fit"><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="' + cw + '" height="' + h.toFixed(2) + '" rx="4" fill="#fff" stroke="#000" stroke-width="0.5"/><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="5" height="' + h.toFixed(2) + '" fill="' + STAGE_COL['Model fit'] + '"/>';
     let ty = y + fs * 0.6; lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, ftw, b), z, b ? ' font-weight="bold"' : ''); });
     let my = y + 4; ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + fmx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
-    s += '</g>'; y += h + gap;
+    s += '</g>'; y += h + gap; prevUid = 'fit';
   }
+  sideJobs.forEach(card);
   const hidden = Object.keys(S.jobs).length - P.jobs.length;
   let H = y - gap + pad;
   if (!opt.showSide && hidden > 0) { H += fs * 1.6; s += T(pad, H - pad, hidden + ' other job' + (hidden === 1 ? '' : 's') + ' not on the path to ' + S.finalUid + ' not shown.', fs * 0.85, ' fill="#666" class="footnote"'); }

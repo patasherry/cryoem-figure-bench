@@ -190,5 +190,115 @@ suite('10_jobgraph', async ({check, attempt, open, H, allJobs, jobFile, EXP}) =>
       wDir.length === 0 && JSON.stringify(cDir) === JSON.stringify(EXP.path) && o.errs.length === 0;
     check('job-json-infinity-nan', ok, 'wFile=' + wFile.join(';') + ' cFile=' + cFile.join(',') + ' t13=' + t13 + ' edges=' + edgesOk + ' strict=' + strictProj + ' wDir=' + wDir.join(';') + ' cDir=' + cDir.join(','));
   });
+  await attempt('string-passthrough-and-orphan-root', async () => {
+    await o.p.click('#clearBtn');
+    o.errs.length = 0;
+    await h2.loadFiles([
+      jbuf({uid: 'J1', type: 'curate_exposures_v2', title: 'Curate Exposures', status: 'completed', parents: [], input_slot_groups: [],
+        output_result_groups: [
+          {name: 'exposures_accepted', type: 'exposure', num_items: 12400, passthrough: 'exposures'},
+          {name: 'exposures_rejected', type: 'exposure', num_items: 2366, passthrough: 'exposures'},
+          {name: 'exposures_echo', type: 'exposure', num_items: 999999, passthrough: true},
+        ]}),
+      jbuf({uid: 'J2', type: 'blob_picker_gpu', title: 'Blob Picker', status: 'completed', parents: ['J1'],
+        input_slot_groups: [{name: 'micrographs', type: 'exposure', connections: [{job_uid: 'J1', group_name: 'exposures_accepted', type: 'exposure'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 157757, passthrough: false}, {name: 'micrographs', type: 'exposure', num_items: 12400, passthrough: 'micrographs'}]}),
+      jbuf({uid: 'J3', type: 'select_2D', title: 'Select 2D', status: 'completed', parents: ['J2'],
+        input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J2', group_name: 'particles', type: 'particle'}]}],
+        output_result_groups: [{name: 'particles_selected', type: 'particle', num_items: 119108, passthrough: 'particles'}, {name: 'particles_excluded', type: 'particle', num_items: 38649, passthrough: 'particles'}]}),
+      jbuf({uid: 'J4', type: 'sym_expand', title: 'Symmetry Expansion', status: 'completed', parents: ['J3'],
+        input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J3', group_name: 'particles_selected', type: 'particle'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 238216, passthrough: 'particles'}]}),
+      jbuf({uid: 'J5', type: 'new_local_refine', title: 'Local Refinement', status: 'completed', parents: ['J4'],
+        input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J4', group_name: 'particles', type: 'particle'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 238216, passthrough: 'particles'}]}),
+    ]);
+    const t1 = await h2.cardText('J1'), t3 = await h2.cardText('J3'), f5 = await h2.flowText('J5');
+
+    // Orphan homo_refine_new whose parent J207 is absent, with string passthrough: "particles"
+    await o.p.click('#clearBtn');
+    await h2.loadFiles([
+      jbuf({uid: 'J209', type: 'homo_refine_new', title: 'Homogeneous Refinement', status: 'completed', parents: ['J207'],
+        input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J207', group_name: 'particles_selected', type: 'particle'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 95796, passthrough: 'particles'}, {name: 'volume', type: 'volume', num_items: 1, passthrough: false}]}),
+    ]);
+    const t209 = await h2.cardText('J209');
+
+    // Partial deposition (J1 root + sibling C1/C2 refinements J18, J22 with missing J19) under #o-showSide
+    await o.p.click('#clearBtn');
+    await h2.loadFiles([
+      jbuf({uid: 'J1', type: 'import_particles', title: 'Import Particles', status: 'completed', parents: [], input_slot_groups: [],
+        output_result_groups: [{name: 'imported_particles', type: 'particle', num_items: 157757, passthrough: false}]}),
+      jbuf({uid: 'J18', type: 'homo_refine_new', title: 'Homogeneous Refinement C1', status: 'completed', parents: ['J19'],
+        input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J19', group_name: 'particles', type: 'particle'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 119108, passthrough: 'particles'}, {name: 'volume', type: 'volume', num_items: 1, passthrough: false}]}),
+      jbuf({uid: 'J22', type: 'nonuniform_refine_new', title: 'Non-uniform Refinement C2', status: 'completed', parents: ['J19'],
+        input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J19', group_name: 'particles', type: 'particle'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 119108, passthrough: 'particles'}, {name: 'volume', type: 'volume', num_items: 1, passthrough: false}]}),
+    ]);
+    await o.p.check('#o-showSide');
+    const cPartial = await h2.cards(), tp1 = await h2.cardText('J1'), tp18 = await h2.cardText('J18'), tp22 = await h2.cardText('J22');
+    const partialLines = await o.p.$$eval('#paper svg > line', ls => ls.length);
+    await o.p.uncheck('#o-showSide');
+
+    const ok = t1.includes('accepted 12,400 ✓ · rejected 2,366') && !/999|echo/i.test(t1) &&
+      t3.includes('selected 119,108 ✓ · excluded 38,649') &&
+      f5 === '238,216 particles (200.0%)' &&
+      t209.includes('95,796 particles') &&
+      JSON.stringify(cPartial) === JSON.stringify(['J22', 'J1', 'J18']) &&
+      tp1.includes('157,757 particles') && tp18.includes('119,108 particles') && tp22.includes('119,108 particles') &&
+      partialLines === 0 && o.errs.length === 0;
+    check('string-passthrough-and-orphan-root', ok, JSON.stringify({t1, t3, f5, t209, cPartial, tp1, tp18, tp22, partialLines, errs: o.errs}));
+  });
+  await attempt('side-branch-provenance', async () => {
+    await o.p.click('#clearBtn');
+    o.errs.length = 0;
+    await h2.example();
+    await o.p.check('#o-showSide');
+    const cards = await h2.cards();
+    const f15 = await h2.flowText('J15'), f16 = await h2.flowText('J16');
+    const arrowGeom = await o.p.evaluate(() => {
+      const svg = document.querySelector('#paper svg');
+      const rectY = uid => { const r = svg.querySelector('g.card[data-job="' + uid + '"] > rect'); return {y: +r.getAttribute('y'), bottom: +r.getAttribute('y') + +r.getAttribute('height')}; };
+      const j14 = rectY('J14'), fit = rectY('fit'), j15 = rectY('J15');
+      const lines = Array.from(svg.querySelectorAll(':scope > line')).map(l => ({y1: +l.getAttribute('y1'), y2: +l.getAttribute('y2')}));
+      const paths = svg.querySelectorAll(':scope > path').length;
+      const fitArrow = lines.some(l => l.y1 >= j14.bottom - 1 && l.y2 <= fit.y + 1);
+      const belowFit = lines.filter(l => l.y1 >= fit.bottom - 1 || l.y2 >= j15.y - 1).length;
+      return {lineCount: lines.length, pathCount: paths, fitArrow, belowFit};
+    });
+    const svg183 = await h2.exportSvg(), m183 = await h2.svgBoxes(svg183, 'g.fsc'), ov183 = pairOverlaps(m183.cards);
+    await o.p.selectOption('#o-widthMM', '89');
+    const svg89 = await h2.exportSvg(), m89 = await h2.svgBoxes(svg89, 'g.fsc'), ov89 = pairOverlaps(m89.cards);
+    await o.p.selectOption('#o-widthMM', '183');
+
+    // Side branch off a picker job (parent inflow is exposure, so % kept falls back to parent particle outflow sum)
+    await o.p.click('#clearBtn');
+    await h2.loadFiles([
+      jbuf({uid: 'J1', type: 'import_movies', title: 'Import Movies', status: 'completed', parents: [], input_slot_groups: [],
+        output_result_groups: [{name: 'imported_movies', type: 'exposure', num_items: 4812, passthrough: false}]}),
+      jbuf({uid: 'J2', type: 'blob_picker_gpu', title: 'Blob Picker', status: 'completed', parents: ['J1'],
+        input_slot_groups: [{name: 'micrographs', type: 'exposure', connections: [{job_uid: 'J1', group_name: 'imported_movies', type: 'exposure'}]}],
+        output_result_groups: [{name: 'particles_picked', type: 'particle', num_items: 951167, passthrough: false}, {name: 'particles_alt', type: 'particle', num_items: 951167, passthrough: false}, {name: 'micrographs', type: 'exposure', num_items: 4812, passthrough: false}]}),
+      jbuf({uid: 'J3', type: 'nonuniform_refine_new', title: 'NU Refine', status: 'completed', parents: ['J2'],
+        input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J2', group_name: 'particles_picked', type: 'particle'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 951167, passthrough: 'particles'}, {name: 'volume', type: 'volume', num_items: 1, passthrough: false}]}),
+      jbuf({uid: 'J4', type: 'extract_micrographs_multi', title: 'Side Extract', status: 'completed', parents: ['J2'],
+        input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J2', group_name: 'particles_alt', type: 'particle'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 951167, passthrough: 'particles'}]}),
+    ]);
+    const f4Side = await h2.flowText('J4');
+    await o.p.uncheck('#o-showSide');
+
+    const wantCards = EXP.path.concat(['fit', 'J15', 'J16']);
+    const geomOk = m183.clipped.length === 0 && ov183.length === 0 && m183.cards.every(c => fits(c, m183.root, 2)) &&
+      m89.clipped.length === 0 && ov89.length === 0 && m89.cards.every(c => fits(c, m89.root, 2));
+    const ok = JSON.stringify(cards) === JSON.stringify(wantCards) &&
+      f15 === 'from J6: 1,744,210 particles (91.7%)' &&
+      f16 === 'from J10: 220,300 particles (24.1%)' &&
+      arrowGeom.lineCount === 14 && arrowGeom.pathCount === 14 && arrowGeom.fitArrow && arrowGeom.belowFit === 0 &&
+      geomOk && f4Side === 'from J2: 951,167 particles (50.0%)' && o.errs.length === 0;
+    check('side-branch-provenance', ok, JSON.stringify({cards, f15, f16, arrowGeom, clip183: m183.clipped, clip89: m89.clipped, ov183, ov89, f4Side, errs: o.errs}));
+  });
   await o.close();
 });

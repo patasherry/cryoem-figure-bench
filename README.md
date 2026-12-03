@@ -24,7 +24,7 @@ Click **Add files** (or drag files onto the page) to upload local `.mrc`/`.map` 
 
 **2. Choose the final job**
 
-The **Final job** menu starts at the newest completed refinement or post-processing job. The figure shows that job and every job that led to it, oldest first. Other jobs (dead ends, test runs) are hidden and counted in a footnote; tick **Show side branches** to see them dashed and grey. Type a short label next to any job in the **Jobs** list (for example `C2, masked`) to replace its title on the card while keeping the job id; clear the box to restore the default title.
+The **Final job** menu starts at the newest completed refinement or post-processing job. The figure shows that job and every job that led to it (plus **Model fit** when present), oldest first. Other jobs (dead ends, test runs) are hidden and counted in a footnote; tick **Show side branches** to list them below the main path in dashed grey with `from Jxx:` parent counts and percent kept. Type a short label next to any job in the **Jobs** list (for example `C2, masked`) to replace its title on the card while keeping the job id; clear the box to restore the default title.
 
 **3. Add the extras**
 
@@ -41,7 +41,7 @@ The **Final job** menu starts at the newest completed refinement or post-process
 
 ## Where the numbers come from
 
-- **Counts on the arrows**: the `num_items` that cryoSPARC recorded for the exact output group the next job consumed (for example `particles_class_0` of a heterogeneous refinement), read from the job documents. When a job takes particles from several groups, they are added. **Percent kept** is that count divided by the count on the previous arrow of the same kind (particles or micrographs).
+- **Counts on the arrows and root cards**: the `num_items` that cryoSPARC recorded for the exact output group the next job consumed (for example `particles_class_0` of a heterogeneous refinement), read from the job documents; when a root or partial-export job has no loaded parent or downstream consumer on the path, its output count is shown on the card itself. When a job takes particles from several groups, they are added. **Percent kept** is that count divided by the count on the previous arrow of the same kind (or, on a side branch, the count entering or produced by its parent job).
 - **Resolution**: the first shell where the chosen FSC curve falls below 0.143, interpolated linearly. For a `[txt]` curve, resolution = box size × pixel size / wave number. The default curve is the corrected one (`fsc_noisesub` or a column named "corrected"), then tight, loose and no mask.
 - **Box and pixel size**: typed values first, otherwise the MRC header of a map from the same job (cell length / grid size).
 - **Atomic model statistics**: from the first model in a loaded `.pdb` or `.cif` file (primary conformer only, excluding solvent waters and hydrogens for non-H atom and B-factor counts).
