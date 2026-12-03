@@ -56,5 +56,32 @@ suite('50_images', async ({check, attempt, open, H, allJobs, syn}) => {
     check('card-image-padding', okAt(m89) && okAt(m183), JSON.stringify({m89, m183}));
   });
 
+  await attempt('pxx-and-cryosparc-prefix-images', async () => {
+    const fs = require('fs');
+    const png = fs.readFileSync(syn('J7_2D_classes.png'));
+    await p.click('#clearBtn');
+    await p.selectOption('#o-widthMM', '183');
+    await h.loadFiles(allJobs());
+    await h.loadFiles([
+      {name: 'P1_J7_2D_classes.png', mimeType: 'image/png', buffer: png},
+      {name: 'cryosparc_P1_J13_005_real_space_slices.png', mimeType: 'image/png', buffer: png},
+      {name: 'P1_S2_J11_vs_J13_comparison.png', mimeType: 'image/png', buffer: png},
+      {name: 'pdb_fit_vs_J14.png', mimeType: 'image/png', buffer: png},
+    ]);
+    const sels1 = await p.$$eval('#imgList select', ss => ss.map(s => s.value));
+    const counts1 = [await imgsOn('J7'), await imgsOn('J13'), await imgsOn('J11'), await imgsOn('J14'), await imgsOn('fit')];
+    const proj = await h.download('#projSave');
+    await p.click('#clearBtn');
+    await p.setInputFiles('#projOpen', {name: 'img-pref.json', mimeType: 'application/json', buffer: proj.buf});
+    await p.waitForTimeout(250);
+    const sels2 = await p.$$eval('#imgList select', ss => ss.map(s => s.value));
+    const counts2 = [await imgsOn('J7'), await imgsOn('J13'), await imgsOn('J11'), await imgsOn('J14'), await imgsOn('fit')];
+    const ok = JSON.stringify(sels1) === JSON.stringify(['J7', 'J13', 'J11', 'fit']) &&
+      JSON.stringify(counts1) === JSON.stringify([1, 1, 1, 0, 1]) &&
+      JSON.stringify(sels2) === JSON.stringify(sels1) &&
+      JSON.stringify(counts2) === JSON.stringify(counts1);
+    check('pxx-and-cryosparc-prefix-images', ok, JSON.stringify({sels1, counts1, sels2, counts2}));
+  });
+
   await close();
 });

@@ -40,9 +40,10 @@ aside h2:first-child{margin-top:0}
 #stepBox{margin-top:6px}#stepToggle{cursor:pointer;font-size:13px;color:var(--acc);font-weight:600;user-select:none}
 #warnings{list-style:none;padding:0;margin:0}
 #warnings li{color:var(--warn);font-size:12px;margin:3px 0}
-#imgList{list-style:none;padding:0;margin:0;font-size:12px}
-#imgList li{display:flex;gap:6px;align-items:center;margin:3px 0}
-#imgList li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#fscList,#imgList{list-style:none;padding:0;margin:0;font-size:12px}
+#fscList li,#imgList li{display:flex;gap:6px;align-items:center;margin:3px 0}
+#fscList li{padding:2px 4px;border-radius:4px;cursor:pointer}#fscList li.cur{background:var(--sel);font-weight:600}
+#fscList li span,#imgList li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #paper{overflow:auto;background:#fff;border-radius:8px;border:1px solid var(--line);min-height:200px;padding:8px}
 #paper svg{display:block;margin:0 auto;max-width:100%;height:auto}
 #empty{color:#6e6e73;text-align:center;padding:60px 10px}
@@ -83,6 +84,7 @@ aside h2:first-child{margin-top:0}
     <div class="row"><button id="stepAdd" class="pri" type="button">Add step</button><button id="stepSave" type="button" hidden>Update</button><button id="stepUp" type="button" hidden>Move up</button><button id="stepDown" type="button" hidden>Move down</button><button id="stepDel" type="button" hidden>Delete</button></div>
   </details>
   <h2>FSC</h2>
+  <ul id="fscList"></ul>
   <div class="row"><label for="fscCurve">Curve</label><select id="fscCurve"></select></div>
   <div class="row"><label for="fscBox">Box (px)</label><input id="fscBox" type="number" min="1" step="1"><label for="fscApix">Pixel (Å)</label><input id="fscApix" type="number" min="0" step="0.001"></div>
   <div class="row">Resolution at FSC 0.143: <span id="fscRes">–</span></div>
@@ -119,7 +121,10 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp
 const fmtN = n => n == null || !isFinite(n) ? '–' : Math.round(n).toLocaleString('en-US');
 const fmtPct = x => !isFinite(x) ? '' : (x >= 99.95 ? '100' : x.toFixed(1)) + '%';
 const uidNum = u => { const m = /^J(\d+)$/.exec(u || ''); return m ? +m[1] : NaN; };
-const jobPrefix = name => { const m = /(?:^|[\/\\])(J\d+)_/.exec(name); return m ? m[1] : null; };
+const JOB_PRE = '(?:[cC][rR][yY][oO][sS][pP][aA][rR][cC]_)?(?:(?:P[\\w-]+?|p\\d[\\w-]*?)_)?';
+const RE_JOB_PRE = new RegExp('^' + JOB_PRE + '([jJ]\\d+)_'), RE_CS_PRE = new RegExp('^' + JOB_PRE + '(?=[jJ]\\d+_)'), RE_CS_PRE_ANY = new RegExp('^' + JOB_PRE + '(?=[jJ]\\d+)');
+const jobPrefix = name => { const m = RE_JOB_PRE.exec(String(name || '').replace(/^.*[\/\\]/, '')); return m ? m[1].toUpperCase() : null; };
+const stripJobPre = s => { const b = String(s || '').replace(/^.*[\/\\]/, '').replace(/^>+/, ''); return RE_CS_PRE.test(b) ? b.replace(RE_CS_PRE, '') : b.replace(RE_CS_PRE_ANY, ''); };
 const toast = msg => { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600); };
 const parseJson = s => JSON.parse(String(s).replace(/"(?:\\.|[^"\\])*"|[+-]?\b(?:Infinity|NaN)\b/g, m => m[0] === '"' ? m : 'null'));
 const readText = f => f.text ? f.text() : new Promise((r, j) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = j; fr.readAsText(f); });
@@ -155,8 +160,9 @@ const saveOpt = () => { try { localStorage.setItem(OPT_KEY, JSON.stringify(opt))
 
 /* ---------- state ---------- */
 /* S holds everything a project file saves. jobs: uid -> trimmed job document. */
-const blank = () => ({jobs: {}, cs: [], maps: {}, fsc: [], images: [], pdb: null, fit: {model: '', cc: '', note: ''}, finalUid: '', fscUser: {box: '', apix: '', curve: ''}, cur: ''});
+const blank = () => ({jobs: {}, cs: [], maps: {}, fsc: [], images: [], pdb: null, fit: {model: '', cc: '', note: ''}, finalUid: '', fscUser: {box: '', apix: '', curve: ''}, cur: '', fscCur: -1});
 let S = blank();
+const curFsc = () => !S.fsc.length ? (S.fscCur = -1, null) : S.fsc[S.fscCur >= 0 && S.fscCur < S.fsc.length ? S.fscCur : (S.fscCur = S.fsc.length - 1)];
 
 /* ---------- parsing: job.json ---------- */
 const JOB_KEEP = ['project_uid', 'uid', 'uid_num', 'type', 'title', 'status', 'created_at', 'parents', 'children', 'input_slot_groups', 'output_result_groups', 'output_results', 'params_spec', 'version', 'auto', 'autoSlot', 'manual', 'note', 'order'];
@@ -288,9 +294,11 @@ function fscCross(x, f, thr) {
   for (let i = 1; i < f.length; i++) if (f[i - 1] >= thr && f[i] < thr) return x[i - 1] + (f[i - 1] - thr) / (f[i - 1] - f[i]) * (x[i] - x[i - 1]);
   return null;
 }
+const fscCurveOf = fs => { const c = (fs && fs.curve !== undefined ? fs.curve : S.fscUser.curve) || ''; return fs && fs.cols[c] ? c : defaultCurve(fs.cols); };
+const fscStem = name => { const b = String(name || 'FSC').replace(/^.*[\/\\]/, '').replace(/\.gz$/i, '').replace(/\.(?:xml|txt|csv|tsv|dat)$/i, ''); return stripJobPre(b).replace(/^J\d+_/i, '') || b; };
 /* Box and pixel size for an FSC: typed values win, then the header of a map from the same job. */
 function fscScale(fs) {
-  const ub = +S.fscUser.box, ua = +S.fscUser.apix, m = S.maps[fs.job] || null;
+  const ub = +(fs && fs.box !== undefined ? fs.box : S.fscUser.box), ua = +(fs && fs.apix !== undefined ? fs.apix : S.fscUser.apix), m = fs && fs.job ? S.maps[fs.job] || null : null;
   const box = ub > 0 ? ub : m && m.box, apix = ua > 0 ? ua : m && m.apix;
   return {box: box || null, apix: apix || null, from: ub > 0 || ua > 0 ? 'typed' : m ? 'map ' + m.name : ''};
 }
@@ -461,7 +469,7 @@ async function loadFiles(list, opts) {
     Object.keys(S.maps).forEach(k => {
       if (prevAuto.has(k) && !jobPrefix(S.maps[k].name)) { const m = S.maps[k]; delete S.maps[k]; if (!S.maps['']) S.maps[''] = m; }
     });
-    S.fsc.forEach(fs => { if (prevAuto.has(fs.job) && !jobPrefix(fs.name)) fs.job = ''; });
+    S.fsc.forEach(fs => { if (!fs.unassigned && prevAuto.has(fs.job) && !jobPrefix(fs.name)) fs.job = ''; });
     S.images.forEach(im => { if (prevAuto.has(im.job) && !jobPrefix(im.name)) im.job = ''; });
     S.cs.forEach(c => {
       if ((prevAuto.has(c.job) && !jobPrefix(c.name)) || (c.job && !S.jobs[c.job])) {
@@ -536,8 +544,15 @@ async function loadFiles(list, opts) {
         sup++;
         const txt = gz ? await gunzipText(f) : await readText(f), fs = /\.xml$/.test(base) ? parseFscXml(txt) : parseFscText(txt);
         if (!fs) { warn.push(f.name + ' was not read as an FSC curve.'); continue; }
-        const pref = jobPrefix(name); fs.name = f.name; fs.job = !hasRealJobs() ? ensureAuto(pref, 'fsc', f.name) : (pref || '');
-        S.fsc = S.fsc.filter(x => x.name !== f.name); S.fsc.push(fs); n++;
+        const pref = jobPrefix(name), old = S.fsc.find(x => x.name === f.name);
+        fs.name = f.name; fs.job = !hasRealJobs() ? ensureAuto(pref, 'fsc', f.name) : (pref || (old && old.unassigned ? '' : (old && old.job) || ''));
+        if (old && old.unassigned && !pref) fs.unassigned = true;
+        fs.box = old && old.box !== undefined ? old.box : (S.fscUser.box || '');
+        fs.apix = old && old.apix !== undefined ? old.apix : (S.fscUser.apix || '');
+        const uc = old && old.curve ? old.curve : S.fscUser.curve;
+        fs.curve = uc && fs.cols[uc] ? uc : defaultCurve(fs.cols);
+        if (!S.fsc.length) S.fscUser = {box: '', apix: '', curve: ''};
+        S.fsc = S.fsc.filter(x => x.name !== f.name); S.fsc.push(fs); S.fscCur = S.fsc.length - 1; n++;
       } else if (!gz && /\.(png|jpe?g|gif|webp)$/.test(base)) {
         sup++;
         const url = await readURL(f), sz = await imgSize(url);
@@ -567,9 +582,13 @@ function afterLoad() {
       if (aj && (aj.auto || aj.manual)) { if (m.apix) aj.params_spec.psize_A = {value: m.apix}; if (m.box) aj.params_spec.box_size_pix = {value: m.box}; }
     }
   });
-  S.fsc.forEach(fs => { if (!fs.job || !S.jobs[fs.job]) fs.job = S.finalUid; });
+  S.fsc.forEach(fs => {
+    if (!fs.unassigned && (!fs.job || !S.jobs[fs.job])) fs.job = S.finalUid;
+    if (fs.box === undefined) fs.box = '';
+    if (fs.apix === undefined) fs.apix = '';
+    if (!fs.curve || !fs.cols[fs.curve]) fs.curve = defaultCurve(fs.cols);
+  });
   S.images.forEach(im => { if (im.job && im.job !== 'fit' && !S.jobs[im.job]) im.job = ''; });
-  if (S.fsc.length && !S.fscUser.curve) S.fscUser.curve = defaultCurve(S.fsc[S.fsc.length - 1].cols);
   render();
 }
 
@@ -635,7 +654,7 @@ const T = (x, y, s, fs, a) => '<text x="' + x.toFixed(2) + '" y="' + y.toFixed(2
 /* ---------- figure: FSC panel ---------- */
 function fscPanel(fs, x0, y0, w, h) {
   const fsz = +Math.min(opt.fs, w / 14.5).toFixed(2), L = fsz * 3.2, R = Math.max(7, fsz * 1.35);
-  const curve = fs.cols[S.fscUser.curve] ? S.fscUser.curve : defaultCurve(fs.cols);
+  const curve = fscCurveOf(fs);
   const freq = fs.x.map((_, i) => fscFreq(fs, i)), useF = freq.every(v => v != null);
   const Tp = useF ? fsz * 2.45 : fsz * 0.8, pw = w - L - R;
   const estW = (t, z, b) => Math.max(textW(t, z, b), String(t).length * z * (b ? 0.6 : 0.56));
@@ -745,13 +764,14 @@ function buildFigure() {
     if (j.manual) { if (idx === 0 && inf.n != null) lines.push([fmtN(inf.n) + ' ' + unit(inf.typ), fs * 0.9, false]); }
     else if (of.length > 1 || (of.length === 1 && /select|curate|class|hetero|abinit/.test(j.type))) lines.push([of.slice(0, 4).map(g => shortGroup(g.name) + ' ' + fmtN(g.n) + (g.used ? ' ✓' : '')).join(' · '), fs * 0.9, false]);
     if (opt.showParams) { const pl = paramLine(j); if (pl) lines.push([pl, fs * 0.9, false]); }
-    fscs.forEach(f => { const c = f.cols[S.fscUser.curve] ? S.fscUser.curve : defaultCurve(f.cols), r = fscResolution(f, c); lines.push([r.res ? 'Resolution ' + r.res.toFixed(2) + ' Å (FSC 0.143, ' + c + ')' : 'Resolution not reported: ' + r.why, fs, !!r.res]); });
+    const stems = fscs.length > 1 ? fscs.map(f => fscStem(f.name)) : null;
+    fscs.forEach((f, fi) => { const c = fscCurveOf(f), r = fscResolution(f, c), tag = stems ? ' · ' + (stems.filter(x => x === stems[fi]).length > 1 ? String(f.name || '').replace(/^.*[\/\\]/, '') : stems[fi]) : ''; lines.push([(r.res ? 'Resolution ' + r.res.toFixed(2) + ' Å (FSC 0.143, ' + c + ')' : 'Resolution not reported: ' + r.why) + tag, fs, !!r.res]); });
     if (st === 'CTF estimation' || st === 'Exposure curation') {
       const ag = j.output_result_groups.filter(g => g && g.type === 'exposure' && !/rejected|incomplete|excluded|fail/i.test(g.name || ''));
       let best = null, bs = -1;
       S.cs.forEach(c => {
         if (c.job !== uid || !c.ctf || /particle|template|volume|mask|rejected|incomplete|excluded|fail/i.test(c.name)) return;
-        const sc = (of.some(g => g.used && g.type === 'exposure' && !/rejected|incomplete|excluded|fail/i.test(g.name) && g.n === c.rows) ? 4 : 0) + (ag.some(g => g.num_items === c.rows) ? 2 : 0) + (!/^J\d+_\d{3}_/i.test(c.name) ? 1 : 0);
+        const sc = (of.some(g => g.used && g.type === 'exposure' && !/rejected|incomplete|excluded|fail/i.test(g.name) && g.n === c.rows) ? 4 : 0) + (ag.some(g => g.num_items === c.rows) ? 2 : 0) + (!/^J\d+_\d{3}_/i.test(stripJobPre(c.name)) ? 1 : 0);
         if (sc >= bs) { best = c; bs = sc; }
       });
       if (best) {
@@ -815,17 +835,19 @@ function renderWarnings(P) {
   if (P) P.missing.forEach(u => w.push(u + ' is a parent of a job on the path, but its job.json was not loaded.'));
   S.cs.forEach(c => {
     const j = c.job && S.jobs[c.job]; if (!j) return;
-    const base = String(c.name || '').replace(/^.*[\/\\]/, ''), bLow = base.toLowerCase(), fm = /^J\d+_(?:(\d+)_)?(.+)\.(?:cs|npy)$/i.exec(base);
+    const base = String(c.name || '').replace(/^.*[\/\\]/, ''), bLow = base.toLowerCase(), sBase = stripJobPre(base), sLow = sBase.toLowerCase(), fm = /^J\d+_(?:(\d+)_)?(.+)\.(?:cs|npy)$/i.exec(sBase);
     let ver = '', g = null;
     for (const r of j.output_results || []) {
-      const ms = r && Array.isArray(r.metafiles) ? r.metafiles : [], idx = ms.findIndex(m => typeof m === 'string' && m.replace(/^.*[\/\\]/, '').replace(/^>+/, '').toLowerCase() === bLow);
+      const ms = r && Array.isArray(r.metafiles) ? r.metafiles : [];
+      let idx = ms.findIndex(m => typeof m === 'string' && m.replace(/^.*[\/\\]/, '').replace(/^>+/, '').toLowerCase() === bLow);
+      if (idx < 0) idx = ms.findIndex(m => typeof m === 'string' && stripJobPre(m).toLowerCase() === sLow);
       if (idx < 0) continue;
       const rg = outGroup(j, r.group_name) || outGroup(j, r.name); if (!rg) continue;
-      const mm = /^J\d+_(\d+)_/i.exec(ms[idx].replace(/^.*[\/\\]/, '').replace(/^>+/, '')), rv = Array.isArray(r.versions) ? r.versions[idx] : null, vs = typeof rv === 'number' && Number.isInteger(rv) && rv >= 0 ? String(rv) : (typeof rv === 'string' && /^\s*\d+\s*$/.test(rv) ? rv.trim() : '');
+      const mm = /^J\d+_(\d+)_/i.exec(stripJobPre(ms[idx])), rv = Array.isArray(r.versions) ? r.versions[idx] : null, vs = typeof rv === 'number' && Number.isInteger(rv) && rv >= 0 ? String(rv) : (typeof rv === 'string' && /^\s*\d+\s*$/.test(rv) ? rv.trim() : '');
       g = rg; ver = (fm && fm[1]) || (mm && mm[1]) || (r.passthrough || /passthrough/i.test(ms[idx]) || /passthrough/i.test(base) ? '' : (vs ? vs.padStart(3, '0') : String(idx).padStart(3, '0'))); break;
     }
     if (!g && fm) { ver = fm[1] || ''; g = outGroup(j, fm[2]) || outGroup(j, fm[2].replace(/^passthrough_|_passthrough$/i, '')); }
-    if (!g) { if (fm) ver = fm[1] || ''; g = j.output_result_groups.filter(x => x && x.name && new RegExp('(?:^|[^a-z0-9]|^J\\d+)' + x.name.replace(/\W/g, '\\$&') + '(?:$|[^a-z0-9])', 'i').test(base)).sort((a, b) => b.name.length - a.name.length)[0]; }
+    if (!g) { if (fm) ver = fm[1] || ''; g = j.output_result_groups.filter(x => x && x.name && new RegExp('(?:^|[^a-z0-9]|^J\\d+)' + x.name.replace(/\W/g, '\\$&') + '(?:$|[^a-z0-9])', 'i').test(sBase)).sort((a, b) => b.name.length - a.name.length)[0]; }
     if (g && isFinite(g.num_items) && g.num_items !== c.rows) w.push(c.name + ' has ' + fmtN(c.rows) + ' rows, but ' + c.job + ' reports ' + fmtN(g.num_items) + ' in ' + g.name + (ver ? ' (version ' + ver + ')' : '') + '. The figure uses the job document.');
   });
   $('warnings').innerHTML = w.map(t => '<li>' + esc(t) + '</li>').join('');
@@ -842,17 +864,26 @@ function syncJobCur() {
   if (ed) $('stepSave').textContent = 'Update ' + j.uid;
   if (loc) { const ord = Object.values(S.jobs).sort(cmpJob), ix = ord.findIndex(x => x.uid === S.cur); $('stepUp').disabled = ix <= 0; $('stepDown').disabled = ix < 0 || ix >= ord.length - 1; }
   $('jobDetail').textContent = j ? [j.uid + ' ' + j.type + ' (' + (j.status || '?') + ')', 'Stage: ' + stageOf(j), 'Inputs: ' + (connections(j).map(c => c.job_uid + (c.group_name ? '.' + c.group_name : '')).join(', ') || 'none'), 'Outputs: ' + (j.output_result_groups.map(g => g.name + ' ' + fmtN(g.num_items)).join(', ') || 'none')].concat(S.cs.filter(c => c.job === j.uid).map(c => c.name + ': ' + fmtN(c.rows) + ' rows')).join('\n') : ''; }
-function renderFsc() {
-  const fs = S.fsc[S.fsc.length - 1];
-  $('fscCurve').innerHTML = fs ? Object.keys(fs.cols).map(k => '<option' + (k === S.fscUser.curve ? ' selected' : '') + '>' + esc(k) + '</option>').join('') : '';
-  $('fscBox').value = S.fscUser.box; $('fscApix').value = S.fscUser.apix; $('fscBox').placeholder = $('fscApix').placeholder = '';
+function syncFscCur() {
+  const fs = curFsc();
+  Array.from($('fscList').children).forEach((li, i) => li.classList.toggle('cur', i === S.fscCur));
+  const curve = fs ? fscCurveOf(fs) : '';
+  $('fscCurve').innerHTML = fs ? Object.keys(fs.cols).map(k => '<option value="' + esc(k) + '"' + (k === curve ? ' selected' : '') + '>' + esc(k) + '</option>').join('') : '';
+  $('fscBox').value = fs ? (fs.box || '') : S.fscUser.box; $('fscApix').value = fs ? (fs.apix || '') : S.fscUser.apix; $('fscBox').placeholder = $('fscApix').placeholder = '';
   if (!fs) { $('fscRes').textContent = '–'; $('fscNote').textContent = ''; return; }
-  const curve = fs.cols[S.fscUser.curve] ? S.fscUser.curve : defaultCurve(fs.cols), r = fscResolution(fs, curve);
+  const r = fscResolution(fs, curve);
   $('fscRes').textContent = r.res ? r.res.toFixed(2) + ' Å' : 'not reported';
   const sc = fs.xKind === 'k' ? fscScale(fs) : null;
-  $('fscNote').textContent = fs.name + ' → ' + fs.job + (r.res ? '' : ': ' + r.why) + (sc && sc.from ? ' (box ' + sc.box + ' px, ' + sc.apix + ' Å/px from ' + sc.from + ')' : '');
+  $('fscNote').textContent = fs.name + ' → ' + (fs.job || '(not shown)') + (r.res ? '' : ': ' + r.why) + (sc && sc.from ? ' (box ' + sc.box + ' px, ' + sc.apix + ' Å/px from ' + sc.from + ')' : '');
   if (fs.xKind === 'k' && !$('fscBox').value && sc && sc.box) $('fscBox').placeholder = sc.box;
   if (fs.xKind === 'k' && !$('fscApix').value && sc && sc.apix) $('fscApix').placeholder = sc.apix;
+}
+function renderFsc() {
+  curFsc();
+  const opts = '<option value="">(not shown)</option>' + Object.values(S.jobs).sort(cmpJob).map(j => '<option value="' + j.uid + '">' + j.uid + '</option>').join('');
+  $('fscList').innerHTML = S.fsc.map((f, i) => '<li data-fsc="' + i + '"' + (i === S.fscCur ? ' class="cur"' : '') + '><span title="' + esc(f.name) + '">' + esc(f.name) + '</span><select data-fsc="' + i + '" aria-label="Show FSC on">' + opts + '</select></li>').join('');
+  S.fsc.forEach((f, i) => { const sel = $('fscList').querySelector('select[data-fsc="' + i + '"]'); if (sel) sel.value = f.job || ''; });
+  syncFscCur();
 }
 function renderImages() {
   const opts = '<option value="">(not shown)</option><option value="fit">Model fit</option>' + Object.values(S.jobs).sort(cmpJob).map(j => '<option value="' + j.uid + '">' + j.uid + '</option>').join('');
@@ -918,12 +949,14 @@ function savePng() {
 }
 /* ---------- projects ---------- */
 const APP = 'Cryo-EM Processing Bench', SCHEMA = 1;
-function projectJson() { return {app: APP, schemaVersion: SCHEMA, savedAt: new Date().toISOString(), opt: Object.assign({}, opt), jobs: S.jobs, labels: Object.assign({}, S.labels), cs: S.cs, maps: S.maps, fsc: S.fsc, images: S.images, pdb: S.pdb, fit: S.fit, finalUid: S.finalUid, fscUser: S.fscUser}; }
+function projectJson() { const fscUser = S.fsc.length === 1 ? {box: S.fsc[0].box || '', apix: S.fsc[0].apix || '', curve: S.fsc[0].curve || ''} : S.fscUser; return {app: APP, schemaVersion: SCHEMA, savedAt: new Date().toISOString(), opt: Object.assign({}, opt), jobs: S.jobs, labels: Object.assign({}, S.labels), cs: S.cs, maps: S.maps, fsc: S.fsc, images: S.images, pdb: S.pdb, fit: S.fit, finalUid: S.finalUid, fscUser}; }
 function openProject(o) {
   if (!o || o.app !== APP) { warn.push('This .json is not a ' + APP + ' project.'); return; }
   warn.length = 0; dropHint = '';
   const n = blank(); ['cs', 'maps', 'fsc', 'images', 'pdb', 'finalUid'].forEach(k => { if (o[k] !== undefined) n[k] = o[k]; });
   if (o.fit) n.fit = Object.assign(n.fit, o.fit); if (o.fscUser) n.fscUser = Object.assign(n.fscUser, o.fscUser);
+  n.fsc = (Array.isArray(n.fsc) ? n.fsc : []).filter(f => f && f.cols && Array.isArray(f.x)).map(f => { const u = n.fscUser; return Object.assign({}, f, {box: f.box !== undefined ? String(f.box) : String(u.box || ''), apix: f.apix !== undefined ? String(f.apix) : String(u.apix || ''), curve: f.curve && f.cols[f.curve] ? f.curve : (u.curve && f.cols[u.curve] ? u.curve : defaultCurve(f.cols))}); });
+  if (n.fsc.length) n.fscUser = {box: '', apix: '', curve: ''};
   if (o.labels && typeof o.labels === 'object' && !Array.isArray(o.labels)) { n.labels = {}; Object.keys(o.labels).forEach(k => { if (/^J\d+$/.test(k) && typeof o.labels[k] === 'string' && o.labels[k].trim()) n.labels[k] = o.labels[k].trim(); }); }
   Object.values(o.jobs || {}).forEach(d => { const j = parseJobDoc(d); if (j) n.jobs[j.uid] = j; });
   S = n; if (o.opt) opt = Object.assign({}, DEF, o.opt);
@@ -938,9 +971,9 @@ function loadExample() {
   const BOX = 64, APIX = 1.06, L = Math.log(1 / 0.143 - 1), x = [], cols = {};
   for (let k = 0; k <= BOX / 2; k++) x.push(k);
   [['fsc_nomask', 3.40, 1.6], ['fsc_loosemask', 2.95, 1.4], ['fsc_tightmask', 2.70, 1.3], ['fsc_noisesub', 2.65, 1.3]].forEach(([n, r, w]) => { const k0 = BOX * APIX / r - L * w; cols[n] = x.map(k => +(1 / (1 + Math.exp((k - k0) / w))).toFixed(6)); });
-  S.fsc.push({name: 'J13_fsc.txt (example)', job: 'J13', x, xKind: 'k', cols});
+  S.fsc.push({name: 'J13_fsc.txt (example)', job: 'J13', x, xKind: 'k', cols, box: '', apix: '', curve: 'fsc_noisesub'});
   S.maps.J13 = {name: 'J13_map_sharp.mrc (example)', box: BOX, apix: APIX, nx: BOX, ny: BOX, nz: BOX, mode: 0};
-  S.fscUser.curve = 'fsc_noisesub'; S.finalUid = 'J14'; S.fit = {model: 'synthetic model', cc: '0.82', note: 'example values'};
+  S.finalUid = 'J14'; S.fit = {model: 'synthetic model', cc: '0.82', note: 'example values'};
   afterLoad(); toast('Example data loaded (synthetic)');
 }
 
@@ -985,7 +1018,8 @@ $('stepDel').onclick = () => {
   const ps = S.jobs[u].parents;
   Object.values(S.jobs).forEach(k => { if (k !== S.jobs[u] && (k.manual || k.auto) && k.parents.includes(u)) k.parents = [...new Set(k.parents.flatMap(p => p === u ? ps : [p]).filter(p => p !== k.uid))]; });
   delete S.jobs[u]; delete S.maps[u];
-  if (S.labels) delete S.labels[u]; S.fsc = S.fsc.filter(f => f.job !== u); S.cs = S.cs.filter(c => c.job !== u); S.images.forEach(im => { if (im.job === u) im.job = ''; });
+  const cf = curFsc();
+  if (S.labels) delete S.labels[u]; S.fsc = S.fsc.filter(f => f.job !== u); S.fscCur = S.fsc.indexOf(cf); S.cs = S.cs.filter(c => c.job !== u); S.images.forEach(im => { if (im.job === u) im.job = ''; });
   if (S.finalUid === u) S.finalUid = ps.find(p => p !== u && S.jobs[p]) || ''; S.cur = ''; afterLoad();
 };
 const selectJob = e => {
@@ -1003,9 +1037,12 @@ const selectJob = e => {
 $('jobList').onclick = selectJob; $('jobList').addEventListener('focusin', selectJob);
 const onJobLabel = (e, tr) => { if (!e.target || !e.target.classList || !e.target.classList.contains('jobLabel')) return; const u = e.target.dataset.job; if (!u || !S.jobs[u]) return; const v = e.target.value.trim(); if (tr) e.target.value = v; if (v) (S.labels || (S.labels = {}))[u] = v; else if (S.labels) delete S.labels[u]; const fig = buildFigure(); renderWarnings(fig && fig.P); if (fig) { $('paper').innerHTML = fig.svg; $('figNote').textContent = (S.finalUid ? fig.P.jobs.length + ' jobs on the path to ' + S.finalUid : 'Model fit') + ' · ' + opt.widthMM + ' mm wide'; } };
 $('jobList').oninput = e => onJobLabel(e, false); $('jobList').onchange = e => onJobLabel(e, true);
-$('fscCurve').onchange = e => { S.fscUser.curve = e.target.value; render(); };
-$('fscBox').onchange = e => { S.fscUser.box = e.target.value; render(); };
-$('fscApix').onchange = e => { S.fscUser.apix = e.target.value; render(); };
+const pickFsc = e => { const li = e.target && e.target.closest && e.target.closest('li[data-fsc]'); if (!li) return; const i = +li.dataset.fsc; if (S.fsc[i] && S.fscCur !== i) { S.fscCur = i; syncFscCur(); } };
+$('fscList').onclick = pickFsc; $('fscList').addEventListener('focusin', pickFsc);
+$('fscList').onchange = e => { const i = e.target.dataset.fsc; if (i != null && S.fsc[i]) { S.fscCur = +i; const v = e.target.value; S.fsc[i].job = v; if (v) delete S.fsc[i].unassigned; else S.fsc[i].unassigned = true; render(); } };
+$('fscCurve').onchange = e => { const f = curFsc(); if (f) f.curve = e.target.value; else S.fscUser.curve = e.target.value; render(); };
+$('fscBox').onchange = e => { const f = curFsc(); if (f) f.box = e.target.value; else S.fscUser.box = e.target.value; render(); };
+$('fscApix').onchange = e => { const f = curFsc(); if (f) f.apix = e.target.value; else S.fscUser.apix = e.target.value; render(); };
 $('imgList').onchange = e => { const i = e.target.dataset.img; if (i != null && S.images[i]) { S.images[i].job = e.target.value; render(); } };
 ['fitModel', 'fitCC', 'fitNote'].forEach(id => { $(id).onchange = e => { S.fit[id === 'fitModel' ? 'model' : id === 'fitCC' ? 'cc' : 'note'] = e.target.value; render(); }; });
 $('o-widthMM').onchange = e => { opt.widthMM = +e.target.value; saveOpt(); render(); };
