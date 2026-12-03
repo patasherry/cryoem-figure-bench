@@ -280,8 +280,10 @@ function parseFscXml(txt) {
   if (x.length < 3 || x.some(v => !isFinite(v))) return null;
   return {x, xKind: 'freq', cols: {fsc_corrected: y}};
 }
-/* Which column is drawn by default. ASSUMPTION to verify against a real download: "noisesub"/"corrected" is the corrected curve. */
-const FSC_PREF = [/corrected|noisesub$|noisesub_true/i, /tight/i, /loose/i, /spher/i, /nomask/i];
+/* Which column is drawn by default (cryoSPARC [txt]/CSV: noisesub/corrected first), and plain labels for the menu and card. */
+const FSC_PREF = [/corrected|noisesub$/i, /noisesub_true/i, /tight/i, /loose/i, /spher/i, /nomask/i];
+const FSC_LABELS = [[/noisesub_raw/i, 'Corrected (raw)'], [/noisesub_true/i, 'Corrected (unclamped)'], [/corrected|noisesub$/i, 'Corrected'], [/tight/i, 'Tight mask'], [/loose/i, 'Loose mask'], [/spher/i, 'Spherical mask'], [/nomask|no_mask|unmask/i, 'No mask']];
+const fscLabel = k => { for (const [re, s] of FSC_LABELS) if (re.test(k)) return s; return k; };
 function defaultCurve(cols) { const ks = Object.keys(cols); for (const re of FSC_PREF) { const k = ks.find(n => re.test(n)); if (k) return k; } return ks[0]; }
 /* First shell where the curve falls from >= thr to < thr, interpolated linearly in x. Returns x at the crossing. */
 function fscCross(x, f, thr) {
@@ -745,7 +747,7 @@ function buildFigure() {
     if (j.manual) { if (idx === 0 && inf.n != null) lines.push([fmtN(inf.n) + ' ' + unit(inf.typ), fs * 0.9, false]); }
     else if (of.length > 1 || (of.length === 1 && /select|curate|class|hetero|abinit/.test(j.type))) lines.push([of.slice(0, 4).map(g => shortGroup(g.name) + ' ' + fmtN(g.n) + (g.used ? ' ✓' : '')).join(' · '), fs * 0.9, false]);
     if (opt.showParams) { const pl = paramLine(j); if (pl) lines.push([pl, fs * 0.9, false]); }
-    fscs.forEach(f => { const c = f.cols[S.fscUser.curve] ? S.fscUser.curve : defaultCurve(f.cols), r = fscResolution(f, c); lines.push([r.res ? 'Resolution ' + r.res.toFixed(2) + ' Å (FSC 0.143, ' + c + ')' : 'Resolution not reported: ' + r.why, fs, !!r.res]); });
+    fscs.forEach(f => { const c = f.cols[S.fscUser.curve] ? S.fscUser.curve : defaultCurve(f.cols), r = fscResolution(f, c); lines.push([r.res ? 'Resolution ' + r.res.toFixed(2) + ' Å (FSC 0.143, ' + fscLabel(c) + ')' : 'Resolution not reported: ' + r.why, fs, !!r.res]); });
     if (st === 'CTF estimation' || st === 'Exposure curation') {
       const ag = j.output_result_groups.filter(g => g && g.type === 'exposure' && !/rejected|incomplete|excluded|fail/i.test(g.name || ''));
       let best = null, bs = -1;
@@ -843,14 +845,14 @@ function syncJobCur() {
   if (loc) { const ord = Object.values(S.jobs).sort(cmpJob), ix = ord.findIndex(x => x.uid === S.cur); $('stepUp').disabled = ix <= 0; $('stepDown').disabled = ix < 0 || ix >= ord.length - 1; }
   $('jobDetail').textContent = j ? [j.uid + ' ' + j.type + ' (' + (j.status || '?') + ')', 'Stage: ' + stageOf(j), 'Inputs: ' + (connections(j).map(c => c.job_uid + (c.group_name ? '.' + c.group_name : '')).join(', ') || 'none'), 'Outputs: ' + (j.output_result_groups.map(g => g.name + ' ' + fmtN(g.num_items)).join(', ') || 'none')].concat(S.cs.filter(c => c.job === j.uid).map(c => c.name + ': ' + fmtN(c.rows) + ' rows')).join('\n') : ''; }
 function renderFsc() {
-  const fs = S.fsc[S.fsc.length - 1];
-  $('fscCurve').innerHTML = fs ? Object.keys(fs.cols).map(k => '<option' + (k === S.fscUser.curve ? ' selected' : '') + '>' + esc(k) + '</option>').join('') : '';
+  const fs = S.fsc[S.fsc.length - 1], curve = fs ? (fs.cols[S.fscUser.curve] ? S.fscUser.curve : defaultCurve(fs.cols)) : '';
+  $('fscCurve').innerHTML = fs ? Object.keys(fs.cols).map(k => '<option value="' + esc(k) + '"' + (k === curve ? ' selected' : '') + '>' + esc(fscLabel(k)) + '</option>').join('') : '';
   $('fscBox').value = S.fscUser.box; $('fscApix').value = S.fscUser.apix; $('fscBox').placeholder = $('fscApix').placeholder = '';
   if (!fs) { $('fscRes').textContent = '–'; $('fscNote').textContent = ''; return; }
-  const curve = fs.cols[S.fscUser.curve] ? S.fscUser.curve : defaultCurve(fs.cols), r = fscResolution(fs, curve);
+  const r = fscResolution(fs, curve);
   $('fscRes').textContent = r.res ? r.res.toFixed(2) + ' Å' : 'not reported';
   const sc = fs.xKind === 'k' ? fscScale(fs) : null;
-  $('fscNote').textContent = fs.name + ' → ' + fs.job + (r.res ? '' : ': ' + r.why) + (sc && sc.from ? ' (box ' + sc.box + ' px, ' + sc.apix + ' Å/px from ' + sc.from + ')' : '');
+  $('fscNote').textContent = fs.name + ' (' + curve + ') → ' + fs.job + (r.res ? '' : ': ' + r.why) + (sc && sc.from ? ' (box ' + sc.box + ' px, ' + sc.apix + ' Å/px from ' + sc.from + ')' : '');
   if (fs.xKind === 'k' && !$('fscBox').value && sc && sc.box) $('fscBox').placeholder = sc.box;
   if (fs.xKind === 'k' && !$('fscApix').value && sc && sc.apix) $('fscApix').placeholder = sc.apix;
 }
