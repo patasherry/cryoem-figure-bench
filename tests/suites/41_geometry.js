@@ -7,7 +7,7 @@ const pairHits = cards => {
   }
   return hits;
 };
-suite('41_geometry', async ({check, attempt, open, H}) => {
+suite('41_geometry', async ({check, attempt, open, H, syn}) => {
   const {p, errs, close} = await open(); const h = H(p);
   await h.example();
   let svg = '', m = null;
@@ -73,6 +73,51 @@ suite('41_geometry', async ({check, attempt, open, H}) => {
     const ok = allPos && JSON.stringify(names) === JSON.stringify(['visible-card-text', 'visible-escaped']) &&
       JSON.stringify(mn.clipped) === JSON.stringify(['visible-escaped']);
     check('ignore-nonrendered-text', ok, JSON.stringify({names, clipped: mn.clipped}));
+  });
+  await attempt('wrap-long-card-text', async () => {
+    const title80 = 'Non-uniform Refinement of Full-Length Receptor Complex with Per-Particle Defocus';
+    const unbroken = 'cryosparc_P14_J07_class2d_highres_subcomplex_iteration_040_selected_templates';
+    const fitLong = 'Real-space refined atomic model fitted into sharpened transmembrane density map';
+    const jbuf = doc => ({name: doc.uid + '_job.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(doc))});
+    await p.click('#clearBtn');
+    await p.selectOption('#o-widthMM', '89');
+    await h.loadFiles([
+      jbuf({uid: 'J1', type: 'import_movies', title: 'Import', status: 'completed', parents: [], input_slot_groups: [],
+        output_result_groups: [{name: 'imported_movies', type: 'exposure', num_items: 4390, passthrough: false}], params_spec: {}}),
+      jbuf({uid: 'J7', type: 'class_2D_new', title: unbroken, status: 'completed', parents: ['J1'],
+        input_slot_groups: [{name: 'exposures', type: 'exposure', connections: [{job_uid: 'J1', group_name: 'imported_movies', type: 'exposure'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 512004, passthrough: false}],
+        params_spec: {class2D_K: {value: 100}}}),
+      jbuf({uid: 'J8', type: 'nonuniform_refine_new', title: title80, status: 'completed', parents: ['J7'],
+        input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J7', group_name: 'particles', type: 'particle'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 512004, passthrough: false}],
+        params_spec: {psize_A: {value: 0.83}, accel_kv: {value: 300}, total_dose_e_per_A2: {value: 52}, diameter: {value: 180}, box_size_pix: {value: 384}, refine_symmetry: {value: 'C2'}},
+        note: 'global beam-tilt and per-particle defocus polish'}),
+    ]);
+    await h.loadFiles([syn('J7_2D_classes.png')]);
+    await p.fill('#fitModel', '9SYN'); await p.press('#fitModel', 'Tab');
+    await p.fill('#fitNote', fitLong); await p.press('#fitNote', 'Tab');
+    const wSvg = await h.exportSvg();
+    const mw = await h.svgBoxes(wSvg, 'g.card[data-job="J7"] image');
+    const j7Texts = mw.texts.filter(t => t.job === 'J7' && t.cls !== 'flow');
+    const j8Texts = mw.texts.filter(t => t.job === 'J8' && t.cls !== 'flow').map(t => t.t);
+    const fitTexts = mw.texts.filter(t => t.job === 'fit' && t.cls !== 'flow').map(t => t.t);
+    const allWords = title80.split(' ').every(w => j8Texts.some(t => t.includes(w)));
+    const allParams = ['0.83 Å/px', '300 kV', '52 e⁻/Å²', 'Ø 180 Å', 'box 384 px', 'C2 symmetry', 'per-particle', 'polish'].every(w => j8Texts.join(' ').includes(w));
+    const allFit = fitLong.split(' ').every(w => fitTexts.some(t => t.includes(w)));
+    const unbrokenKept = j7Texts.map(t => t.t).join('').includes(unbroken);
+    const noEllipsis = !wSvg.includes('…');
+    const c1 = mw.cards.find(c => c.job === 'J1'), c8 = mw.cards.find(c => c.job === 'J8');
+    const grew = c1 && c8 && c8.h > c1.h + 20 && j8Texts.length >= 5;
+    const hits = pairHits(mw.cards);
+    const ordered = mw.cards.every((c, i) => i === 0 || c.y >= mw.cards[i - 1].bottom);
+    const cardsIn = mw.cards.every(c => fits(c, mw.root, 2));
+    const f7 = await h.flowText('J7'), f8 = await h.flowText('J8');
+    const gutter = mw.box && j7Texts.length ? +(mw.box.x - Math.max(...j7Texts.map(t => t.right))).toFixed(2) : -1;
+    const ok = title80.length === 80 && allWords && allParams && allFit && unbrokenKept && noEllipsis && grew &&
+      mw.clipped.length === 0 && cardsIn && hits.length === 0 && ordered && gutter >= 5 &&
+      f7 === '4,390 micrographs' && f8 === '512,004 particles';
+    check('wrap-long-card-text', ok, JSON.stringify({len: title80.length, allWords, allParams, allFit, unbrokenKept, noEllipsis, grew, clipped: mw.clipped, hits, gutter, f7, f8}));
   });
   check('no-errors', errs.length === 0, errs.join(' / '));
   await close();
