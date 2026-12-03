@@ -2,7 +2,7 @@
 const {suite, fits, overlaps} = require('../lib/harness');
 const jbuf = doc => ({name: doc.uid + '.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(doc))});
 const pairOverlaps = cards => { const out = []; for (let i = 0; i < cards.length; i++) for (let j = i + 1; j < cards.length; j++) if (overlaps(cards[i], cards[j])) out.push(cards[i].job + 'x' + cards[j].job); return out; };
-suite('10_jobgraph', async ({check, attempt, open, H, allJobs, jobFile, EXP}) => {
+suite('10_jobgraph', async ({check, attempt, open, H, syn, allJobs, jobFile, EXP}) => {
   const {p, close} = await open(); const h = H(p);
   await h.loadFiles(allJobs());
   await attempt('final-default', async () => { const v = await p.$eval('#finalSel', s => s.value); check('final-default', v === EXP.final, v); });
@@ -189,6 +189,82 @@ suite('10_jobgraph', async ({check, attempt, open, H, allJobs, jobFile, EXP}) =>
       t13.includes('Infinity -Infinity NaN literal') && edgesOk && strictProj &&
       wDir.length === 0 && JSON.stringify(cDir) === JSON.stringify(EXP.path) && o.errs.length === 0;
     check('job-json-infinity-nan', ok, 'wFile=' + wFile.join(';') + ' cFile=' + cFile.join(',') + ' t13=' + t13 + ' edges=' + edgesOk + ' strict=' + strictProj + ' wDir=' + wDir.join(';') + ' cDir=' + cDir.join(','));
+  });
+  await attempt('panel-letters-and-legend', async () => {
+    await o.p.click('#clearBtn');
+    o.errs.length = 0;
+    await h2.example();
+    const hasToggle = !!(await o.p.$('#o-letters')) && !!(await o.p.$('#legendBox')) && !!(await o.p.$('#copyLegend'));
+    if (!hasToggle) return check('panel-letters-and-legend', false, 'missing #o-letters or #legendBox');
+
+    // 1. Off by default
+    const defOff = !(await o.p.$eval('#o-letters', el => el.checked)) &&
+      (await o.p.$$('#paper svg text.panelLetter')).length === 0 &&
+      (await o.p.$eval('#legendBox', el => el.hidden));
+
+    // 2. Example data with letters on: J13 has FSC -> 'a'; fit has no image -> unlettered
+    await o.p.check('#o-letters');
+    const getLetters = () => o.p.$$eval('#paper svg g.card text.panelLetter', ts => ts.map(t => ({
+      job: t.closest('g.card').getAttribute('data-job'),
+      letter: t.textContent,
+      y: t.getBoundingClientRect().y,
+    })));
+    const exLetters = await getLetters();
+    const exVis = !(await o.p.$eval('#legendBox', el => el.hidden));
+    const exLeg = (await h2.text('#legendText')).trim();
+    const exSents = exLeg.replace(/\.$/, '').split(/\.\s+/).filter(Boolean);
+    const exOk = exLetters.length === 1 && exLetters[0].job === 'J13' && exLetters[0].letter === 'a' &&
+      exVis && exSents.length === 1 && exSents[0].startsWith('(a)') &&
+      exSents[0].includes('Non-uniform Refinement') && exSents[0].includes('2.64 Å');
+
+    // 3. Multi-panel card order (J7 image, J13 FSC, fit image) + live jobLabel sync + copy + SVG geometry + round-trip + clear
+    await h2.loadFiles([syn('J7_2D_classes.png'), syn('chimerax_final_fit.png')]);
+    const mLetters = await getLetters();
+    const mLeg = (await h2.text('#legendText')).trim();
+    const mSents = mLeg.replace(/\.$/, '').split(/\.\s+/).filter(Boolean);
+    const orderOk = JSON.stringify(mLetters.map(x => [x.job, x.letter])) === JSON.stringify([['J7', 'a'], ['J13', 'b'], ['fit', 'c']]) &&
+      mLetters[0].y < mLetters[1].y && mLetters[1].y < mLetters[2].y &&
+      mSents.length === 3 &&
+      mSents[0].startsWith('(a)') && mSents[0].includes('2D Classification') &&
+      mSents[1].startsWith('(b)') && mSents[1].includes('Non-uniform Refinement') &&
+      mSents[2].startsWith('(c)') && mSents[2].includes('Model fit');
+
+    // Custom label live sync in legend
+    await o.p.fill('#jobList li[data-job="J7"] input.jobLabel', 'Selected classes');
+    const lblLeg = (await h2.text('#legendText')).trim();
+    const lblOk = lblLeg.includes('2D Classification') && lblLeg.includes('Selected classes');
+    await o.p.fill('#jobList li[data-job="J7"] input.jobLabel', '');
+
+    // Copy legend button
+    await o.p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await o.p.click('#copyLegend');
+    await o.p.waitForTimeout(50);
+    const clipTxt = await o.p.evaluate(() => navigator.clipboard.readText());
+    const toastTxt = await h2.text('#toast');
+
+    // Geometry at 183 mm and 89 mm (unclipped, non-overlapping, exported SVG contains panel letters)
+    const svg183 = await h2.exportSvg(), b183 = await h2.svgBoxes(svg183);
+    await o.p.selectOption('#o-widthMM', '89');
+    const svg89 = await h2.exportSvg(), b89 = await h2.svgBoxes(svg89);
+    await o.p.selectOption('#o-widthMM', '183');
+    const geomOk = b183.clipped.length === 0 && pairOverlaps(b183.cards).length === 0 && b183.cards.every(c => fits(c, b183.root, 2)) &&
+      b89.clipped.length === 0 && pairOverlaps(b89.cards).length === 0 && b89.cards.every(c => fits(c, b89.root, 2)) &&
+      b89.texts.filter(t => t.cls === 'panelLetter').map(t => t.t).join(',') === 'a,b,c';
+
+    // Project JSON round-trip & Clear hygiene
+    const projDl = await h2.download('#projSave');
+    await o.p.click('#clearBtn');
+    const hiddenAfterClear = await o.p.$eval('#legendBox', el => el.hidden);
+    await o.p.setInputFiles('#projOpen', {name: 'letters.json', mimeType: 'application/json', buffer: projDl.buf});
+    await o.p.waitForTimeout(250);
+    const rtLetters = await getLetters(), rtLeg = (await h2.text('#legendText')).trim();
+    await o.p.uncheck('#o-letters');
+    const offAgain = (await o.p.$$('#paper svg text.panelLetter')).length === 0 && (await o.p.$eval('#legendBox', el => el.hidden));
+
+    const ok = defOff && exOk && orderOk && lblOk && clipTxt === mLeg && toastTxt.includes('Copied') && geomOk &&
+      hiddenAfterClear && JSON.stringify(rtLetters.map(x => [x.job, x.letter])) === JSON.stringify([['J7', 'a'], ['J13', 'b'], ['fit', 'c']]) &&
+      rtLeg === mLeg && offAgain && o.errs.length === 0;
+    check('panel-letters-and-legend', ok, JSON.stringify({defOff, exLetters, exLeg, mLetters, mSents, lblOk, clipMatch: clipTxt === mLeg, toastTxt, clip183: b183.clipped, clip89: b89.clipped, hiddenAfterClear, offAgain, errs: o.errs}));
   });
   await o.close();
 });

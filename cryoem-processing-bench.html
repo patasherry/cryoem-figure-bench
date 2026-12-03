@@ -49,6 +49,10 @@ aside h2:first-child{margin-top:0}
 .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 #fscRes{font-weight:600}
 .hint{font-size:12px;color:var(--mute)}
+#legendBox{margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+#legendBox[hidden]{display:none}
+#legendBox .row{justify-content:space-between;margin:0 0 6px}
+#legendText{margin:0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#1d1d1f;color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.on{opacity:.95}
 </style>
@@ -99,6 +103,7 @@ aside h2:first-child{margin-top:0}
   <div class="row"><label for="o-widthMM">Width</label><select id="o-widthMM"><option value="89">Single column (89 mm)</option><option value="183">Double column (183 mm)</option></select></div>
   <div class="row"><label for="o-fs">Font size (pt)</label><input id="o-fs" type="number" min="5" max="14" step="0.5"></div>
   <div class="row"><input type="checkbox" id="o-showParams"><label for="o-showParams">Show key parameters</label></div>
+  <div class="row"><input type="checkbox" id="o-letters"><label for="o-letters">Panel letters and legend</label></div>
 </aside>
 <section class="fig">
   <div class="bar">
@@ -108,6 +113,7 @@ aside h2:first-child{margin-top:0}
     <span class="hint" id="figNote"></span>
   </div>
   <div id="paper"><div id="empty">Load a cryoSPARC project (or the example data) to draw the processing workflow.</div></div>
+  <div id="legendBox" hidden><div class="row"><strong>Draft figure legend</strong><button id="copyLegend" type="button">Copy legend</button></div><p id="legendText"></p></div>
 </section>
 </main>
 <div id="toast" role="status"></div>
@@ -147,7 +153,7 @@ const PT_PER_MM = 72/25.4;
 const OI = ['#0072B2', '#E69F00', '#009E73', '#CC79A7', '#56B4E9', '#D55E00', '#F0E442', '#000000'];
 
 /* ---------- settings ---------- */
-const DEF = {widthMM: 183, fs: 7, font: 'Arial', showSide: false, showParams: true, fscMainOnly: false, dpi: 600};
+const DEF = {widthMM: 183, fs: 7, font: 'Arial', showSide: false, showParams: true, fscMainOnly: false, letters: false, dpi: 600};
 const OPT_KEY = 'cfb-opt';
 let opt = Object.assign({}, DEF);
 try { const s = JSON.parse(localStorage.getItem(OPT_KEY) || 'null'); if (s && typeof s === 'object') opt = Object.assign({}, DEF, s); } catch (e) {}
@@ -725,6 +731,8 @@ function fscPanel(fs, x0, y0, w, h) {
 
 /* ---------- figure: workflow ---------- */
 /* One card per job on the path to the final job, oldest first, joined by arrows that carry the count that flowed in. */
+function letterOf(i) { let s = '', n = i + 1; while (n > 0) { n--; s = String.fromCharCode(97 + (n % 26)) + s; n = Math.floor(n / 26); } return s; }
+const cleanSent = s => String(s == null ? '' : s).replace(/\.\s+/g, '; ').replace(/\.+$/, '').trim();
 function buildFigure() {
   fscPanel.seq = 0;
   const fs = opt.fs, W = opt.widthMM * PT_PER_MM, pad = 4, gap = fs * 3.2;
@@ -733,12 +741,12 @@ function buildFigure() {
   const P = S.finalUid ? pathTo(S.finalUid) : {jobs: [], missing: []}, onPath = new Set(P.jobs);
   let list = P.jobs.slice();
   if (opt.showSide) list = Object.keys(S.jobs).sort((a, b) => cmpJob(S.jobs[a], S.jobs[b]));
-  let y = pad, s = '', prevN = {};
+  let y = pad, s = '', prevN = {}, liSeq = 0; const legend = [];
   const cw = W - 2 * pad, lh = fs * 1.35;
   const card = (uid, idx) => {
     const j = S.jobs[uid], st = stageOf(j), side = !onPath.has(uid), col = side ? '#bbbbbb' : STAGE_COL[st] || '#999';
     const imgs = S.images.filter(im => im.job === uid), fscs = S.fsc.filter(f => f.job === uid);
-    const media = imgs.length || fscs.length, tw = media ? cw * 0.5 : cw - 12;
+    const media = imgs.length || fscs.length, tw = media ? cw * 0.5 : cw - 12, ltr = opt.letters && media ? letterOf(liSeq++) : '';
     const lines = [[st, fs * 1.05, true], [uid + ' · ' + (((S.labels && S.labels[uid]) || '').trim() || j.title || j.type) + (j.status && j.status !== 'completed' ? ' (' + j.status + ')' : ''), fs, false]];
     const mg = j.manual && j.output_result_groups[0], inf = mg ? {typ: mg.type, n: isFinite(mg.num_items) ? mg.num_items : null} : inflow(j);
     const of = outflow(j, onPath);
@@ -776,15 +784,32 @@ function buildFigure() {
     s += '<g class="card" data-job="' + uid + '"><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="' + cw + '" height="' + h.toFixed(2) + '" rx="4" fill="#fff" stroke="' + (side ? '#cccccc' : '#000') + '" stroke-width="0.5"' + (side ? ' stroke-dasharray="2 2"' : '') + '/>';
     s += '<rect x="' + pad + '" y="' + y.toFixed(2) + '" width="5" height="' + h.toFixed(2) + '" fill="' + col + '"/>';
     let ty = y + fs * 0.6;
-    lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, tw, b), z, (b ? ' font-weight="bold"' : '') + (side ? ' fill="#888"' : '')); });
+    const lz = +(fs * 1.15).toFixed(2), lw = ltr ? Math.ceil(Math.max(textW(ltr, lz, true), ltr.length * lz * 0.65) + fs * 0.6) : 0;
+    lines.forEach(([t, z, b], li) => {
+      ty += lh; const by = ty - lh * 0.25, ox = li === 0 ? lw : 0;
+      if (li === 0 && ltr) s += T(pad + 12, by, ltr, lz, ' class="panelLetter" font-weight="bold"' + (side ? ' fill="#888"' : ''));
+      s += T(pad + 12 + ox, by, clip(t, z, lw ? Math.max(20, tw - ox) : tw, b), z, (b ? ' font-weight="bold"' : '') + (side ? ' fill="#888"' : ''));
+    });
     let my = y + 4; const mx = pad + 12 + tw + 6;
     ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + mx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
     fscs.forEach(f => { s += fscPanel(f, mx, my, Math.min(mw, fs * 22), fs * 14); my += fs * 14; });
+    if (ltr) {
+      const custom = cleanSent(((S.labels && S.labels[uid]) || '').trim()), jTitle = cleanSent(j.title || j.type || st);
+      const rawType = !j.manual && !j.auto && j.type && j.type !== jTitle ? cleanSent(j.type) : '';
+      const stgExtra = st && st !== 'Other' && !jTitle.toLowerCase().includes(st.toLowerCase()) ? st : '';
+      const meta = [uid, rawType, stgExtra, custom && custom !== jTitle ? custom : ''].filter(Boolean).join(', ');
+      const cnt = inf.n != null ? fmtN(inf.n) + ' ' + unit(inf.typ) : (of.length === 1 ? fmtN(of[0].n) + ' ' + unit(of[0].type) : '');
+      const pl = opt.showParams ? cleanSent(paramLine(j)).replace(/\s*·\s*/g, ', ') : '';
+      const imgDesc = imgs.length ? (st === '2D classification' ? '2D class averages' : st === 'Ab-initio' || st === '3D classification' ? '3D classes' : imgs.length > 1 ? imgs.length + ' images' : 'image') : '';
+      const fscDescs = fscs.map(f => { const c = f.cols[S.fscUser.curve] ? S.fscUser.curve : defaultCurve(f.cols), r = fscResolution(f, c); return r.res ? 'FSC curve (' + r.res.toFixed(2) + ' Å at FSC = 0.143, ' + cleanSent(c) + ')' : 'FSC curve'; });
+      const det = [cnt, pl, imgDesc].concat(fscDescs).filter(Boolean).join(', ');
+      legend.push('(' + ltr + ') ' + jTitle + (meta ? ' (' + meta + ')' : '') + (det ? ': ' + det : '') + '.');
+    }
     s += '</g>'; y += h + gap;
   };
   list.forEach(card);
   if (hasFit) {
-    const ftw = fit.length ? cw * 0.5 : cw - 16, fmw = cw - ftw - 24, fmx = pad + 12 + ftw + 6;
+    const ftw = fit.length ? cw * 0.5 : cw - 16, fmw = cw - ftw - 24, fmx = pad + 12 + ftw + 6, fltr = opt.letters && fit.length ? letterOf(liSeq++) : '';
     const ims = fit.map(im => { const h = Math.min(fs * 16, fmw * im.h / im.w); return {im, h, w: h * im.w / im.h}; });
     const lines = [['Model fit', fs * 1.05, true]];
     if (S.fit.model) lines.push(['Model: ' + S.fit.model, fs, false]);
@@ -799,14 +824,24 @@ function buildFigure() {
     const h = Math.max(lines.length * lh + fs * 0.8, ims.reduce((a, o) => a + o.h + 4, 0) + 8), ax = pad + 18;
     if (list.length) s += '<line x1="' + ax + '" x2="' + ax + '" y1="' + (y - gap + 2).toFixed(2) + '" y2="' + (y - 6).toFixed(2) + '" stroke="#000" stroke-width="0.75"/><path d="M' + (ax - 3) + ' ' + (y - 7).toFixed(2) + 'L' + ax + ' ' + (y - 2).toFixed(2) + 'L' + (ax + 3) + ' ' + (y - 7).toFixed(2) + 'Z"/>';
     s += '<g class="card" data-job="fit"><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="' + cw + '" height="' + h.toFixed(2) + '" rx="4" fill="#fff" stroke="#000" stroke-width="0.5"/><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="5" height="' + h.toFixed(2) + '" fill="' + STAGE_COL['Model fit'] + '"/>';
-    let ty = y + fs * 0.6; lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, ftw, b), z, b ? ' font-weight="bold"' : ''); });
+    const flz = +(fs * 1.15).toFixed(2), flw = fltr ? Math.ceil(Math.max(textW(fltr, flz, true), fltr.length * flz * 0.65) + fs * 0.6) : 0;
+    let ty = y + fs * 0.6;
+    lines.forEach(([t, z, b], li) => {
+      ty += lh; const by = ty - lh * 0.25, ox = li === 0 ? flw : 0;
+      if (li === 0 && fltr) s += T(pad + 12, by, fltr, flz, ' class="panelLetter" font-weight="bold"');
+      s += T(pad + 12 + ox, by, clip(t, z, flw ? Math.max(20, ftw - ox) : ftw, b), z, b ? ' font-weight="bold"' : '');
+    });
     let my = y + 4; ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + fmx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
+    if (fltr) {
+      const fd = [S.fit.model ? 'model ' + cleanSent(S.fit.model) : '', S.pdb ? S.pdb.chains.length + ' chain' + (S.pdb.chains.length === 1 ? '' : 's') + ', ' + fmtN(S.pdb.residues) + ' residues' : '', S.fit.cc !== '' && isFinite(+S.fit.cc) ? 'map-model CC ' + (+S.fit.cc).toFixed(2) : '', fit.length > 1 ? fit.length + ' fitted model images' : 'fitted model image'].filter(Boolean).join(', ');
+      legend.push('(' + fltr + ') Model fit: ' + fd + '.');
+    }
     s += '</g>'; y += h + gap;
   }
   const hidden = Object.keys(S.jobs).length - P.jobs.length;
   let H = y - gap + pad;
   if (!opt.showSide && hidden > 0) { H += fs * 1.6; s += T(pad, H - pad, hidden + ' other job' + (hidden === 1 ? '' : 's') + ' not on the path to ' + S.finalUid + ' not shown.', fs * 0.85, ' fill="#666" class="footnote"'); }
-  return {svg: '<svg xmlns="http://www.w3.org/2000/svg" width="' + W.toFixed(2) + 'pt" height="' + H.toFixed(2) + 'pt" viewBox="0 0 ' + W.toFixed(2) + ' ' + H.toFixed(2) + '" font-family="' + esc(opt.font) + '" fill="#000"><rect width="100%" height="100%" fill="#fff"/>' + s + '</svg>', W, H, P};
+  return {svg: '<svg xmlns="http://www.w3.org/2000/svg" width="' + W.toFixed(2) + 'pt" height="' + H.toFixed(2) + 'pt" viewBox="0 0 ' + W.toFixed(2) + ' ' + H.toFixed(2) + '" font-family="' + esc(opt.font) + '" fill="#000"><rect width="100%" height="100%" fill="#fff"/>' + s + '</svg>', W, H, P, legend};
 }
 
 /* ---------- UI ---------- */
@@ -859,13 +894,19 @@ function renderImages() {
   $('imgList').innerHTML = S.images.map((im, i) => '<li><span title="' + esc(im.name) + '">' + esc(im.name) + '</span><select data-img="' + i + '" aria-label="Show on">' + opts + '</select></li>').join('');
   S.images.forEach((im, i) => { const sel = $('imgList').querySelector('select[data-img="' + i + '"]'); if (sel) sel.value = im.job; });
 }
+function syncLegend(fig) {
+  const has = !!(opt.letters && fig && fig.legend && fig.legend.length);
+  $('legendBox').hidden = !has;
+  $('legendText').textContent = has ? fig.legend.join(' ') : '';
+}
 function render() {
   const fig = buildFigure();
   renderWarnings(fig && fig.P); renderJobs(fig && fig.P); renderFsc(); renderImages();
   $('dropNote').textContent = dropHint;
   $('fitModel').value = S.fit.model; $('fitCC').value = S.fit.cc; $('fitNote').value = S.fit.note;
   $('pdbNote').textContent = S.pdb ? S.pdb.name + ' · ' + S.pdb.chains.length + ' chain' + (S.pdb.chains.length === 1 ? '' : 's') + ', ' + fmtN(S.pdb.residues) + ' residues, ' + fmtN(S.pdb.atoms) + ' non-H atoms' : '';
-  $('o-widthMM').value = String(opt.widthMM); $('o-fs').value = opt.fs; $('o-showSide').checked = opt.showSide; $('o-showParams').checked = opt.showParams; $('o-fscMainOnly').checked = opt.fscMainOnly; $('o-dpi').value = String(opt.dpi);
+  $('o-widthMM').value = String(opt.widthMM); $('o-fs').value = opt.fs; $('o-showSide').checked = opt.showSide; $('o-showParams').checked = opt.showParams; $('o-fscMainOnly').checked = opt.fscMainOnly; $('o-letters').checked = !!opt.letters; $('o-dpi').value = String(opt.dpi);
+  syncLegend(fig);
   if (!fig) { $('paper').innerHTML = '<div id="empty">Load local files (.mrc, .pdb/.cif, FSC, images), a cryoSPARC project, or the example data to draw the workflow.</div>'; $('figNote').textContent = ''; return; }
   $('paper').innerHTML = fig.svg;
   $('figNote').textContent = (S.finalUid ? fig.P.jobs.length + ' jobs on the path to ' + S.finalUid : 'Model fit') + ' · ' + opt.widthMM + ' mm wide';
@@ -1001,7 +1042,7 @@ const selectJob = e => {
   }
   syncJobCur(); };
 $('jobList').onclick = selectJob; $('jobList').addEventListener('focusin', selectJob);
-const onJobLabel = (e, tr) => { if (!e.target || !e.target.classList || !e.target.classList.contains('jobLabel')) return; const u = e.target.dataset.job; if (!u || !S.jobs[u]) return; const v = e.target.value.trim(); if (tr) e.target.value = v; if (v) (S.labels || (S.labels = {}))[u] = v; else if (S.labels) delete S.labels[u]; const fig = buildFigure(); renderWarnings(fig && fig.P); if (fig) { $('paper').innerHTML = fig.svg; $('figNote').textContent = (S.finalUid ? fig.P.jobs.length + ' jobs on the path to ' + S.finalUid : 'Model fit') + ' · ' + opt.widthMM + ' mm wide'; } };
+const onJobLabel = (e, tr) => { if (!e.target || !e.target.classList || !e.target.classList.contains('jobLabel')) return; const u = e.target.dataset.job; if (!u || !S.jobs[u]) return; const v = e.target.value.trim(); if (tr) e.target.value = v; if (v) (S.labels || (S.labels = {}))[u] = v; else if (S.labels) delete S.labels[u]; const fig = buildFigure(); renderWarnings(fig && fig.P); syncLegend(fig); if (fig) { $('paper').innerHTML = fig.svg; $('figNote').textContent = (S.finalUid ? fig.P.jobs.length + ' jobs on the path to ' + S.finalUid : 'Model fit') + ' · ' + opt.widthMM + ' mm wide'; } };
 $('jobList').oninput = e => onJobLabel(e, false); $('jobList').onchange = e => onJobLabel(e, true);
 $('fscCurve').onchange = e => { S.fscUser.curve = e.target.value; render(); };
 $('fscBox').onchange = e => { S.fscUser.box = e.target.value; render(); };
@@ -1013,6 +1054,13 @@ $('o-fs').onchange = e => { const v = +e.target.value; if (v >= 5 && v <= 14) { 
 $('o-showSide').onchange = e => { opt.showSide = e.target.checked; saveOpt(); render(); };
 $('o-showParams').onchange = e => { opt.showParams = e.target.checked; saveOpt(); render(); };
 $('o-fscMainOnly').onchange = e => { opt.fscMainOnly = e.target.checked; saveOpt(); render(); };
+$('o-letters').onchange = e => { opt.letters = e.target.checked; saveOpt(); render(); };
+$('copyLegend').onclick = () => {
+  const txt = $('legendText').textContent.trim(); if (!txt) return;
+  const fb = () => { const ta = document.createElement('textarea'); ta.value = txt; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} ta.remove(); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).catch(fb); else fb();
+  toast('Copied legend');
+};
 $('o-dpi').onchange = e => { opt.dpi = +e.target.value; saveOpt(); };
 const dz = $('drop');
 ['dragenter', 'dragover'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); dz.classList.add('over'); }));
