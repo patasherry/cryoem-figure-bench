@@ -6,6 +6,7 @@ Writes tests/data/synth/:
   J4_exposures_accepted.cs   NumPy .npy file with 4390 rows (cross-check of num_items)
   J4_000_exposures_accepted.cs  same group, 4000 rows (an older version), to trigger the mismatch warning
   J13_map_sharp.mrc          64^3 mode-0 map, pixel size 1.06 A
+  J7_class_averages.mrc      6-class 24^2 mode-2 stack, class k = disc of radius k
   J13_fsc.txt                FSC text in the GUI's [txt] layout (header + columns)
   J13_fsc_corrected.xml      EMDB-friendly FSC XML (x in 1/A)
   J7_2D_classes.png, chimerax_final_fit.png   small images
@@ -140,6 +141,26 @@ z, y, x = np.mgrid[0:BOX, 0:BOX, 0:BOX] - BOX / 2
 vol = (np.exp(-(x**2 + y**2 + (z * 1.4)**2) / 120) * 100).astype(np.int8)
 with open(os.path.join(OUT, 'J13_map_sharp.mrc'), 'wb') as f: f.write(bytes(hdr)); f.write(vol.tobytes())
 
+# ---- 2D class average stack: 6 classes, 24^2, mode 2 (float32), class k (1..6) = disc of radius k
+BOX_2D, N_CLASSES, APIX_2D = 24, 6, 2.12
+yy2d, xx2d = np.mgrid[0:BOX_2D, 0:BOX_2D]
+cc2d = (BOX_2D - 1) / 2.0
+rr2_2d = (xx2d - cc2d) ** 2 + (yy2d - cc2d) ** 2
+radii_2d = list(range(1, N_CLASSES + 1))
+stack_2d = np.stack([(rr2_2d <= r * r).astype('<f4') for r in radii_2d], axis=0)
+hdr2d = bytearray(1024)
+struct.pack_into('<3i', hdr2d, 0, BOX_2D, BOX_2D, N_CLASSES)
+struct.pack_into('<i', hdr2d, 12, 2)                                   # mode 2 (float32)
+struct.pack_into('<3i', hdr2d, 28, BOX_2D, BOX_2D, 1)
+struct.pack_into('<3f', hdr2d, 40, BOX_2D * APIX_2D, BOX_2D * APIX_2D, APIX_2D)
+struct.pack_into('<3f', hdr2d, 52, 90, 90, 90)
+struct.pack_into('<3i', hdr2d, 64, 1, 2, 3)
+struct.pack_into('<3f', hdr2d, 76, float(stack_2d.min()), float(stack_2d.max()), float(stack_2d.mean()))
+struct.pack_into('<i', hdr2d, 88, 0)                                   # ispg 0 (2D stack)
+hdr2d[208:212] = b'MAP '; hdr2d[212:216] = bytes([0x44, 0x44, 0, 0])
+with open(os.path.join(OUT, 'J7_class_averages.mrc'), 'wb') as f:
+    f.write(bytes(hdr2d)); f.write(stack_2d.tobytes())
+
 # ---- FSC: shells 0..BOX/2. A logistic curve per mask; tight mask crosses 0.143 near 2.65 A.
 def logistic(k, k0, w): return 1.0 / (1.0 + math.exp((k - k0) / w))
 L = math.log(1 / 0.143 - 1)
@@ -260,6 +281,15 @@ expected = {
     },
     'pdb': {'id': PDB_ID, 'chains': ['A', 'B'], 'residues': 24, 'atoms': len(heavy_b),
             'ligands': ['ATP', 'MG'], 'mean_b': round(sum(heavy_b) / len(heavy_b), 1), 'cc': FIT_CC},
+    'class2d': {
+        'file': 'J7_class_averages.mrc',
+        'job': 'J7',
+        'box': BOX_2D,
+        'apix': APIX_2D,
+        'classes': N_CLASSES,
+        'radii': radii_2d,
+        'bright_px': [int((stack_2d[i] > 0.5).sum()) for i in range(N_CLASSES)],
+    },
 }
 with open(os.path.join(OUT, 'expected.json'), 'w') as f: json.dump(expected, f, indent=2)
 print(json.dumps(expected, indent=2))

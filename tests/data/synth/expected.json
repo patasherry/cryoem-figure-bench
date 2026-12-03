@@ -70,5 +70,28 @@
     ],
     "mean_b": 37.9,
     "cc": 0.84
+  },
+  "class2d": {
+    "file": "J7_class_averages.mrc",
+    "job": "J7",
+    "box": 24,
+    "apix": 2.12,
+    "classes": 6,
+    "radii": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "bright_px": [
+      4,
+      12,
+      32,
+      52,
+      80,
+      112
+    ]
   }
 }

@@ -254,6 +254,48 @@ function mrcHeader(buf) {
   return {nx, ny, nz, mode, box: nx, apix: apix && isFinite(apix) ? +apix.toFixed(5) : null};
 }
 
+/* ---------- parsing: MRC data ---------- */
+/* 2D class average montage from an .mrc/.mrcs stack (mode 2 float32, plus modes 0/1/6/12). */
+const MAX_2D_TILES = 36, MRC_STACK_MAX = 1024 + 1048576 + MAX_2D_TILES * 512 * 512 * 4;
+const isMrcStackName = fn => /\.mrcs(?:\.gz)?$/i.test(fn) || /(?:class_?averages?|templates?_(?:selected|excluded)|(?:^|[\/\\])templates?[._-]|2d[_ -]*class)/i.test(fn);
+function f16(u) { const s = (u & 0x8000) ? -1 : 1, e = (u >> 10) & 31, m = u & 1023; return e === 31 ? (m ? NaN : s * Infinity) : s * (e ? Math.pow(2, e - 15) * (1 + m / 1024) : Math.pow(2, -14) * (m / 1024)); }
+function mrcMontage(buf, h) {
+  if (!buf || !h || !(h.nx > 0 && h.ny > 0 && h.ny < 100000 && h.nz > 0)) return null;
+  const bpp = h.mode === 2 ? 4 : h.mode === 0 ? 1 : (h.mode === 1 || h.mode === 6 || h.mode === 12) ? 2 : 0;
+  if (!bpp) return null;
+  const dv = new DataView(buf), le = !(dv.getUint8(212) === 0x11 && dv.getUint8(213) === 0x11);
+  const nsymbt = dv.getInt32(92, le), d0 = 1024 + (nsymbt > 0 ? nsymbt : 0), sliceBytes = h.nx * h.ny * bpp;
+  if (!(sliceBytes > 0) || buf.byteLength < d0 + sliceBytes) return null;
+  const avail = Math.floor((buf.byteLength - d0) / sliceBytes), shown = Math.min(h.nz, MAX_2D_TILES, avail);
+  if (shown < 1) return null;
+  const maxDim = shown > 16 ? 64 : 96, sc = Math.min(1, maxDim / Math.max(h.nx, h.ny));
+  const tw = Math.max(1, Math.round(h.nx * sc)), th = Math.max(1, Math.round(h.ny * sc));
+  const rd = off => h.mode === 2 ? dv.getFloat32(off, le) : h.mode === 0 ? dv.getInt8(off) : h.mode === 1 ? dv.getInt16(off, le) : h.mode === 6 ? dv.getUint16(off, le) : f16(dv.getUint16(off, le));
+  const cv = document.createElement('canvas'); cv.width = tw; cv.height = th;
+  const cx = cv.getContext('2d'), img = cx.createImageData(tw, th), tmp = new Float64Array(tw * th), tiles = [];
+  for (let s = 0; s < shown; s++) {
+    const s0 = d0 + s * sliceBytes; let lo = Infinity, hi = -Infinity;
+    for (let oy = 0; oy < th; oy++) {
+      const y0 = Math.floor(oy * h.ny / th), y1 = Math.max(y0 + 1, Math.floor((oy + 1) * h.ny / th));
+      for (let ox = 0; ox < tw; ox++) {
+        const x0 = Math.floor(ox * h.nx / tw), x1 = Math.max(x0 + 1, Math.floor((ox + 1) * h.nx / tw));
+        let sum = 0, cnt = 0;
+        for (let iy = y0; iy < y1; iy++) for (let ix = x0; ix < x1; ix++) { const v = rd(s0 + (iy * h.nx + ix) * bpp); if (Number.isFinite(v)) { sum += v; cnt++; } }
+        const mv = cnt ? sum / cnt : NaN; tmp[oy * tw + ox] = mv;
+        if (Number.isFinite(mv)) { if (mv < lo) lo = mv; if (mv > hi) hi = mv; }
+      }
+    }
+    const span = hi > lo ? hi - lo : 0;
+    for (let p = 0; p < tw * th; p++) {
+      const v = tmp[p], g = span > 0 && Number.isFinite(v) ? Math.max(0, Math.min(255, Math.round((v - lo) / span * 255))) : 0, o = p * 4;
+      img.data[o] = img.data[o + 1] = img.data[o + 2] = g; img.data[o + 3] = 255;
+    }
+    cx.putImageData(img, 0, 0); tiles.push(cv.toDataURL('image/png'));
+  }
+  const cols = shown === 3 ? 3 : Math.ceil(Math.sqrt(shown)), rows = Math.ceil(shown / cols);
+  return {tiles, total: h.nz, cols, rows, w: tw, h: th};
+}
+
 /* ---------- parsing: FSC ---------- */
 /* FSC text from the cryoSPARC [txt] link: a header row of column names, then numbers.
    xKind 'k' = wave number (shell index, needs box and pixel size), 'freq' = spatial frequency in 1/A. */
@@ -518,11 +560,17 @@ async function loadFiles(list, opts) {
         S.cs = S.cs.filter(c => c.name !== f.name); S.cs.push(cs.ctf ? {name: f.name, job, rows: cs.rows, ctf: cs.ctf} : {name: f.name, job, rows: cs.rows}); n++;
       } else if (/\.(mrcs?|map)$/.test(base)) {
         sup++;
-        const h = mrcHeader(gz ? await gunzipBuf(f, 1024) : await readBuf(f, 1024));
+        const isStack = isMrcStackName(name), lim = isStack ? MRC_STACK_MAX : 1024;
+        const buf = gz ? await gunzipBuf(f, lim) : await readBuf(f, lim), h = mrcHeader(buf);
         if (!h) { warn.push(f.name + ' has no readable MRC header.'); continue; }
-        const pref = jobPrefix(name), job = !hasRealJobs() ? ensureAuto(pref, 'mrc', f.name) : (pref || S.finalUid || '');
-        S.maps[job] = Object.assign({name: f.name}, h);
+        const pref = jobPrefix(name), job = !hasRealJobs() ? ensureAuto(pref, 'mrc', f.name) : (isStack ? (pref || '') : (pref || S.finalUid || ''));
+        if (!isStack) S.maps[job] = Object.assign({name: f.name}, h);
         const aj = S.jobs[job]; if (aj && (aj.auto || aj.manual)) { if (h.apix) aj.params_spec.psize_A = {value: h.apix}; if (h.box) aj.params_spec.box_size_pix = {value: h.box}; }
+        if (isStack) {
+          const mon = mrcMontage(buf, h);
+          if (mon) { S.images = S.images.filter(x => x.name !== f.name); S.images.push({name: f.name, job, url: mon.tiles[0], w: mon.w, h: mon.h, tiles: mon.tiles, total: mon.total, cols: mon.cols, rows: mon.rows}); }
+          else if (buf.byteLength > 1024 && !(h.mode === 2 || h.mode === 0 || h.mode === 1 || h.mode === 6 || h.mode === 12)) warn.push(f.name + ': unsupported MRC mode ' + h.mode + ' for 2D class montage (expected mode 2).');
+        }
         n++;
       } else if (/\.(pdb|ent|mmcif|cif)$/.test(base)) {
         sup++;
@@ -734,7 +782,29 @@ function buildFigure() {
   let list = P.jobs.slice();
   if (opt.showSide) list = Object.keys(S.jobs).sort((a, b) => cmpJob(S.jobs[a], S.jobs[b]));
   let y = pad, s = '', prevN = {};
-  const cw = W - 2 * pad, lh = fs * 1.35;
+  const cw = W - 2 * pad, lh = fs * 1.35, capped = [];
+  const sizeImg = (im, mw, maxH, uid) => {
+    if (im.tiles && im.tiles.length) {
+      const n = im.tiles.length, cols = im.cols > 0 ? Math.round(im.cols) : (n === 3 ? 3 : Math.ceil(Math.sqrt(n))), rows = im.rows > 0 ? Math.round(im.rows) : Math.ceil(n / cols);
+      const ar = im.w > 0 && im.h > 0 ? im.w / im.h : 1, tg = 1.2, padM = 1, maxMh = Math.max(maxH, fs * (rows > 3 ? 20 : 13));
+      const ch = Math.max(2, Math.min((maxMh - 2 * padM - (rows - 1) * tg) / rows, (mw - 2 * padM - (cols - 1) * tg) / (cols * ar)));
+      const cwT = ch * ar, w = 2 * padM + cols * cwT + (cols - 1) * tg, h = 2 * padM + rows * ch + (rows - 1) * tg, tot = Math.max(n, Math.round(+im.total || n));
+      if (tot > n) capped.push({uid, shown: n, total: tot});
+      return {im, w, h, cols, rows, cwT, ch, tg, padM, tot};
+    }
+    const h = Math.min(maxH, mw * im.h / im.w);
+    return {im, h, w: h * im.w / im.h};
+  };
+  const drawImg = (o, mx, my) => {
+    if (!o.im.tiles || !o.im.tiles.length) return '<image href="' + o.im.url + '" x="' + mx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>';
+    const n = o.im.tiles.length;
+    let g = '<g class="montage" data-tiles="' + n + '" data-total="' + o.tot + '"><rect x="' + mx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '" rx="1.5" fill="#111"/>';
+    o.im.tiles.forEach((u, i) => {
+      const gx = i % o.cols, gy = Math.floor(i / o.cols), tx = mx + o.padM + gx * (o.cwT + o.tg), ty = my + o.padM + gy * (o.ch + o.tg);
+      g += '<image class="tile" data-tile="' + i + '" href="' + esc(u) + '" x="' + tx.toFixed(2) + '" y="' + ty.toFixed(2) + '" width="' + o.cwT.toFixed(2) + '" height="' + o.ch.toFixed(2) + '"/>';
+    });
+    return g + '</g>';
+  };
   const card = (uid, idx) => {
     const j = S.jobs[uid], st = stageOf(j), side = !onPath.has(uid), col = side ? '#bbbbbb' : STAGE_COL[st] || '#999';
     const imgs = S.images.filter(im => im.job === uid), fscs = S.fsc.filter(f => f.job === uid);
@@ -762,7 +832,7 @@ function buildFigure() {
     }
     const textH = lines.length * lh + fs * 0.8;
     let mh = 0; const mw = cw - tw - 24;
-    const ims = imgs.map(im => { const h = Math.min(fs * 13, mw * im.h / im.w); mh += h + 4; return {im, h, w: h * im.w / im.h}; });
+    const ims = imgs.map(im => { const o = sizeImg(im, mw, fs * 13, uid); mh += o.h + 4; return o; });
     if (fscs.length) mh += fs * 14 * fscs.length;
     const h = Math.max(textH, mh + 8);
     // arrow with the inflow count
@@ -778,14 +848,14 @@ function buildFigure() {
     let ty = y + fs * 0.6;
     lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, tw, b), z, (b ? ' font-weight="bold"' : '') + (side ? ' fill="#888"' : '')); });
     let my = y + 4; const mx = pad + 12 + tw + 6;
-    ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + mx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
+    ims.forEach(o => { s += drawImg(o, mx, my); my += o.h + 4; });
     fscs.forEach(f => { s += fscPanel(f, mx, my, Math.min(mw, fs * 22), fs * 14); my += fs * 14; });
     s += '</g>'; y += h + gap;
   };
   list.forEach(card);
   if (hasFit) {
     const ftw = fit.length ? cw * 0.5 : cw - 16, fmw = cw - ftw - 24, fmx = pad + 12 + ftw + 6;
-    const ims = fit.map(im => { const h = Math.min(fs * 16, fmw * im.h / im.w); return {im, h, w: h * im.w / im.h}; });
+    const ims = fit.map(im => sizeImg(im, fmw, fs * 16, 'fit'));
     const lines = [['Model fit', fs * 1.05, true]];
     if (S.fit.model) lines.push(['Model: ' + S.fit.model, fs, false]);
     if (S.pdb) {
@@ -800,12 +870,14 @@ function buildFigure() {
     if (list.length) s += '<line x1="' + ax + '" x2="' + ax + '" y1="' + (y - gap + 2).toFixed(2) + '" y2="' + (y - 6).toFixed(2) + '" stroke="#000" stroke-width="0.75"/><path d="M' + (ax - 3) + ' ' + (y - 7).toFixed(2) + 'L' + ax + ' ' + (y - 2).toFixed(2) + 'L' + (ax + 3) + ' ' + (y - 7).toFixed(2) + 'Z"/>';
     s += '<g class="card" data-job="fit"><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="' + cw + '" height="' + h.toFixed(2) + '" rx="4" fill="#fff" stroke="#000" stroke-width="0.5"/><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="5" height="' + h.toFixed(2) + '" fill="' + STAGE_COL['Model fit'] + '"/>';
     let ty = y + fs * 0.6; lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, ftw, b), z, b ? ' font-weight="bold"' : ''); });
-    let my = y + 4; ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + fmx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
+    let my = y + 4; ims.forEach(o => { s += drawImg(o, fmx, my); my += o.h + 4; });
     s += '</g>'; y += h + gap;
   }
-  const hidden = Object.keys(S.jobs).length - P.jobs.length;
+  const hidden = Object.keys(S.jobs).length - P.jobs.length, foots = [];
+  if (!opt.showSide && hidden > 0) foots.push(hidden + ' other job' + (hidden === 1 ? '' : 's') + ' not on the path to ' + S.finalUid + ' not shown.');
+  capped.forEach(c => foots.push((c.uid && c.uid !== 'fit' ? c.uid + ': ' : '') + 'showing first ' + c.shown + ' of ' + fmtN(c.total) + ' 2D classes.'));
   let H = y - gap + pad;
-  if (!opt.showSide && hidden > 0) { H += fs * 1.6; s += T(pad, H - pad, hidden + ' other job' + (hidden === 1 ? '' : 's') + ' not on the path to ' + S.finalUid + ' not shown.', fs * 0.85, ' fill="#666" class="footnote"'); }
+  foots.forEach(ft => { H += fs * 1.6; s += T(pad, H - pad, clip(ft, fs * 0.85, cw, false), fs * 0.85, ' fill="#666" class="footnote"'); });
   return {svg: '<svg xmlns="http://www.w3.org/2000/svg" width="' + W.toFixed(2) + 'pt" height="' + H.toFixed(2) + 'pt" viewBox="0 0 ' + W.toFixed(2) + ' ' + H.toFixed(2) + '" font-family="' + esc(opt.font) + '" fill="#000"><rect width="100%" height="100%" fill="#fff"/>' + s + '</svg>', W, H, P};
 }
 
