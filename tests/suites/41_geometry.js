@@ -74,6 +74,90 @@ suite('41_geometry', async ({check, attempt, open, H}) => {
       JSON.stringify(mn.clipped) === JSON.stringify(['visible-escaped']);
     check('ignore-nonrendered-text', ok, JSON.stringify({names, clipped: mn.clipped}));
   });
+  await attempt('wide-rows-layout', async () => {
+    if (!(await p.$('#o-layout'))) return check('wide-rows-layout', false, 'missing #o-layout');
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const defVal = await p.$eval('#o-layout', e => e.value);
+    const tallCards = await h.cards(), tallRes = await h.text('#fscRes'), tallJ13 = await h.cardText('J13');
+    const tallFlows = await p.$$eval('#paper svg text.flow', ts => ts.map(t => [t.getAttribute('data-job'), t.textContent]));
+    const checkWideSvg = async (svgStr, needFsc) => {
+      const mw = await h.svgBoxes(svgStr, needFsc ? 'g.fsc' : null);
+      const rows = [];
+      mw.cards.forEach(c => {
+        const last = rows[rows.length - 1];
+        if (!last || Math.abs(c.y - last[0].y) >= 0.5) rows.push([c]);
+        else last.push(c);
+      });
+      const errsW = [];
+      if (!(rows.length >= 2 && rows[0].length >= 2)) errsW.push('rows=' + rows.map(r => r.length).join('+'));
+      rows.forEach((r, ri) => {
+        r.forEach((c, ci) => {
+          if (Math.abs(c.y - r[0].y) >= 0.5) errsW.push('top:' + c.job);
+          if (ci > 0 && !(c.x > r[ci - 1].right)) errsW.push('orderX:' + c.job);
+        });
+        if (ri > 0) {
+          const prevBot = Math.max(...rows[ri - 1].map(c => c.bottom));
+          if (!(r[0].y > prevBot)) errsW.push('orderY:row' + ri);
+        }
+      });
+      const hits = pairHits(mw.cards);
+      if (hits.length) errsW.push('overlap:' + hits.join(','));
+      if (!mw.cards.every(c => fits(c, mw.root, 2))) errsW.push('card-out-of-root');
+      if (mw.clipped.length) errsW.push('clipped:' + mw.clipped.join('|'));
+      if (needFsc) {
+        const j13 = mw.cards.find(c => c.job === 'J13');
+        if (!(mw.box && j13 && fits(mw.box, j13, 2))) errsW.push('fsc-outside-J13');
+      }
+      const flows = mw.texts.filter(t => t.cls === 'flow');
+      if (flows.length < 12) errsW.push('flows=' + flows.length);
+      flows.forEach(t => {
+        if (mw.cards.some(c => overlaps(t, c))) errsW.push('flow-hits-card:' + t.job);
+        const idx = mw.cards.findIndex(c => c.job === t.job);
+        if (idx <= 0) { errsW.push('flow-idx:' + t.job); return; }
+        const prev = mw.cards[idx - 1], curr = mw.cards[idx];
+        if (Math.abs(prev.y - curr.y) < 0.5) {
+          if (!(t.x >= prev.right - 1 && t.right <= curr.x + 1 && t.y >= prev.y - 1 && t.bottom <= Math.min(prev.bottom, curr.bottom) + 1)) errsW.push('flow-h-between:' + t.job);
+        } else {
+          const cx = (t.x + t.right) / 2;
+          if (!(t.y >= prev.bottom - 1 && t.bottom <= curr.y + 1 && cx > curr.right && cx < prev.x)) errsW.push('flow-wrap-between:' + t.job);
+        }
+      });
+      return errsW;
+    };
+    await p.selectOption('#o-layout', 'wide');
+    const savedOpt = JSON.parse(await p.evaluate(() => localStorage.getItem('cfb-opt') || '{}'));
+    const wideCards = await h.cards(), wideRes = await h.text('#fscRes'), wideJ13 = await h.cardText('J13');
+    const wideFlows = await p.$$eval('#paper svg text.flow', ts => ts.map(t => [t.getAttribute('data-job'), t.textContent]));
+    const e183 = await checkWideSvg(await h.exportSvg(), true);
+    await p.selectOption('#o-widthMM', '89');
+    const e89 = await checkWideSvg(await h.exportSvg(), true);
+    const {allJobs, syn} = require('../lib/harness');
+    await h.loadFiles(allJobs().concat([syn('J7_2D_classes.png'), syn('J13_fsc.txt'), syn('J13_map_sharp.mrc'), syn('chimerax_final_fit.png')]));
+    const em89 = await checkWideSvg(await h.exportSvg(), true);
+    await p.selectOption('#o-widthMM', '183');
+    const svgMedia183 = await h.exportSvg();
+    const em183 = await checkWideSvg(svgMedia183, true);
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cfb-wide-'));
+    let rtOk = false;
+    try {
+      const pj = path.join(tmpDir, 'wide-proj.json');
+      fs.writeFileSync(pj, (await h.download('#projSave')).buf);
+      await p.click('#clearBtn');
+      await p.selectOption('#o-layout', 'tall');
+      await p.setInputFiles('#projOpen', pj);
+      await p.waitForSelector('#paper svg');
+      const rtLayout = await p.$eval('#o-layout', e => e.value);
+      const ert = await checkWideSvg(await h.exportSvg(), true);
+      rtOk = rtLayout === 'wide' && ert.length === 0;
+    } finally { fs.rmSync(tmpDir, {recursive: true, force: true}); }
+    const allErrs = [].concat(e183, e89, em89, em183);
+    const ok = defVal === 'tall' && savedOpt.layout === 'wide' &&
+      JSON.stringify(wideCards) === JSON.stringify(tallCards) &&
+      JSON.stringify(wideFlows) === JSON.stringify(tallFlows) &&
+      wideRes === tallRes && wideJ13.includes('Resolution 2.64 Å') && tallJ13.includes('Resolution 2.64 Å') &&
+      allErrs.length === 0 && rtOk;
+    check('wide-rows-layout', ok, JSON.stringify({defVal, savedLayout: savedOpt.layout, wideRes, rtOk, allErrs}));
+  });
   check('no-errors', errs.length === 0, errs.join(' / '));
   await close();
 });
