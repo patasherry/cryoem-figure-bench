@@ -97,6 +97,7 @@ aside h2:first-child{margin-top:0}
   <div class="hint" id="pdbNote"></div>
   <h2>Figure</h2>
   <div class="row"><label for="o-widthMM">Width</label><select id="o-widthMM"><option value="89">Single column (89 mm)</option><option value="183">Double column (183 mm)</option></select></div>
+  <div class="row"><label for="o-layout">Layout</label><select id="o-layout"><option value="tall">Tall (column)</option><option value="wide">Wide (rows, for slides)</option></select></div>
   <div class="row"><label for="o-fs">Font size (pt)</label><input id="o-fs" type="number" min="5" max="14" step="0.5"></div>
   <div class="row"><input type="checkbox" id="o-showParams"><label for="o-showParams">Show key parameters</label></div>
 </aside>
@@ -147,7 +148,7 @@ const PT_PER_MM = 72/25.4;
 const OI = ['#0072B2', '#E69F00', '#009E73', '#CC79A7', '#56B4E9', '#D55E00', '#F0E442', '#000000'];
 
 /* ---------- settings ---------- */
-const DEF = {widthMM: 183, fs: 7, font: 'Arial', showSide: false, showParams: true, fscMainOnly: false, dpi: 600};
+const DEF = {widthMM: 183, fs: 7, font: 'Arial', layout: 'tall', showSide: false, showParams: true, fscMainOnly: false, dpi: 600};
 const OPT_KEY = 'cfb-opt';
 let opt = Object.assign({}, DEF);
 try { const s = JSON.parse(localStorage.getItem(OPT_KEY) || 'null'); if (s && typeof s === 'object') opt = Object.assign({}, DEF, s); } catch (e) {}
@@ -735,10 +736,9 @@ function buildFigure() {
   if (opt.showSide) list = Object.keys(S.jobs).sort((a, b) => cmpJob(S.jobs[a], S.jobs[b]));
   let y = pad, s = '', prevN = {};
   const cw = W - 2 * pad, lh = fs * 1.35;
-  const card = (uid, idx) => {
+  const jobSpec = (uid, idx, tw, mw) => {
     const j = S.jobs[uid], st = stageOf(j), side = !onPath.has(uid), col = side ? '#bbbbbb' : STAGE_COL[st] || '#999';
     const imgs = S.images.filter(im => im.job === uid), fscs = S.fsc.filter(f => f.job === uid);
-    const media = imgs.length || fscs.length, tw = media ? cw * 0.5 : cw - 12;
     const lines = [[st, fs * 1.05, true], [uid + ' · ' + (((S.labels && S.labels[uid]) || '').trim() || j.title || j.type) + (j.status && j.status !== 'completed' ? ' (' + j.status + ')' : ''), fs, false]];
     const mg = j.manual && j.output_result_groups[0], inf = mg ? {typ: mg.type, n: isFinite(mg.num_items) ? mg.num_items : null} : inflow(j);
     const of = outflow(j, onPath);
@@ -761,30 +761,13 @@ function buildFigure() {
       }
     }
     const textH = lines.length * lh + fs * 0.8;
-    let mh = 0; const mw = cw - tw - 24;
-    const ims = imgs.map(im => { const h = Math.min(fs * 13, mw * im.h / im.w); mh += h + 4; return {im, h, w: h * im.w / im.h}; });
-    if (fscs.length) mh += fs * 14 * fscs.length;
-    const h = Math.max(textH, mh + 8);
-    // arrow with the inflow count
-    if (idx > 0) {
-      const ax = pad + 18, y1 = y - gap + 2, y2 = y - 2;
-      s += '<line x1="' + ax + '" x2="' + ax + '" y1="' + y1.toFixed(2) + '" y2="' + (y2 - 4).toFixed(2) + '" stroke="#000" stroke-width="0.75"/><path d="M' + (ax - 3) + ' ' + (y2 - 5).toFixed(2) + 'L' + ax + ' ' + y2.toFixed(2) + 'L' + (ax + 3) + ' ' + (y2 - 5).toFixed(2) + 'Z"/>';
-      if (inf.n != null) { const prev = prevN[inf.typ], pct = prev ? ' (' + fmtPct(inf.n / prev * 100) + ')' : '';
-        s += T(ax + 8, (y1 + y2) / 2 + fs * 0.35, fmtN(inf.n) + ' ' + unit(inf.typ) + pct, fs, ' class="flow" data-job="' + uid + '"'); }
-    }
+    let imH = 0;
+    const ims = imgs.map(im => { const h = Math.min(fs * 13, mw * im.h / im.w); imH += h + 4; return {im, h, w: h * im.w / im.h}; });
+    const prev = inf.n != null ? prevN[inf.typ] : null, pct = inf.n != null && prev ? ' (' + fmtPct(inf.n / prev * 100) + ')' : '';
     if (inf.n != null && !side) prevN[inf.typ] = inf.n;
-    s += '<g class="card" data-job="' + uid + '"><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="' + cw + '" height="' + h.toFixed(2) + '" rx="4" fill="#fff" stroke="' + (side ? '#cccccc' : '#000') + '" stroke-width="0.5"' + (side ? ' stroke-dasharray="2 2"' : '') + '/>';
-    s += '<rect x="' + pad + '" y="' + y.toFixed(2) + '" width="5" height="' + h.toFixed(2) + '" fill="' + col + '"/>';
-    let ty = y + fs * 0.6;
-    lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, tw, b), z, (b ? ' font-weight="bold"' : '') + (side ? ' fill="#888"' : '')); });
-    let my = y + 4; const mx = pad + 12 + tw + 6;
-    ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + mx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
-    fscs.forEach(f => { s += fscPanel(f, mx, my, Math.min(mw, fs * 22), fs * 14); my += fs * 14; });
-    s += '</g>'; y += h + gap;
+    return {uid, side, col, lines, tw, mw, textH, imH, ims, fscs, inf, pct};
   };
-  list.forEach(card);
-  if (hasFit) {
-    const ftw = fit.length ? cw * 0.5 : cw - 16, fmw = cw - ftw - 24, fmx = pad + 12 + ftw + 6;
+  const fitSpec = (ftw, fmw) => {
     const ims = fit.map(im => { const h = Math.min(fs * 16, fmw * im.h / im.w); return {im, h, w: h * im.w / im.h}; });
     const lines = [['Model fit', fs * 1.05, true]];
     if (S.fit.model) lines.push(['Model: ' + S.fit.model, fs, false]);
@@ -796,11 +779,93 @@ function buildFigure() {
     }
     if (S.fit.cc !== '' && isFinite(+S.fit.cc)) lines.push(['Map-model CC ' + (+S.fit.cc).toFixed(2), fs, false]);
     if (S.fit.note) lines.push([S.fit.note, fs * 0.9, false]);
-    const h = Math.max(lines.length * lh + fs * 0.8, ims.reduce((a, o) => a + o.h + 4, 0) + 8), ax = pad + 18;
+    return {lines, ims, ftw, fmw, textH: lines.length * lh + fs * 0.8, imH: ims.reduce((a, o) => a + o.h + 4, 0)};
+  };
+  if (opt.layout === 'wide') {
+    const colGap = Math.max(36, fs * 6), maxCols = Math.max(2, Math.min(4, Math.floor((W - 2 * pad + colGap) / (Math.max(95, fs * 18) + colGap))));
+    const cols = Math.min(maxCols, Math.max(1, list.length + (hasFit ? 1 : 0)));
+    const wcw = (W - 2 * pad - (cols - 1) * colGap) / cols, rowGap = Math.max(26, fs * 3.8), minH = Math.max(28, fs * 4.2), fscH = fs * 14;
+    const items = list.map((uid, idx) => {
+      const d = jobSpec(uid, idx, wcw - 16, wcw - 18), mh = d.imH + (d.fscs.length ? (fscH + 4) * d.fscs.length : 0);
+      const flowParts = idx > 0 && d.inf.n != null ? (d.pct ? [fmtN(d.inf.n) + ' ', unit(d.inf.typ) + ' ', d.pct.slice(1)] : [fmtN(d.inf.n) + ' ', unit(d.inf.typ)]) : null;
+      return Object.assign(d, {h: Math.max(minH, d.textH + (mh ? mh + 4 : 0)), flowParts});
+    });
+    if (hasFit) {
+      const fd = fitSpec(wcw - 16, wcw - 18);
+      items.push({uid: 'fit', side: false, col: STAGE_COL['Model fit'], lines: fd.lines, tw: fd.ftw, mw: fd.fmw, textH: fd.textH, ims: fd.ims, fscs: [], h: Math.max(minH, fd.textH + (fd.imH ? fd.imH + 4 : 0)), flowParts: null});
+    }
+    if (!items.length) return null;
+    const nRows = Math.ceil(items.length / cols), rowY = [], rowH = [];
+    for (let r = 0; r < nRows; r++) {
+      rowH[r] = Math.max(...items.slice(r * cols, (r + 1) * cols).map(it => it.h));
+      rowY[r] = r ? rowY[r - 1] + rowH[r - 1] + rowGap : pad;
+    }
+    items.forEach((it, idx) => { it.r = Math.floor(idx / cols); it.c = idx % cols; it.x = pad + it.c * (wcw + colGap); it.y = rowY[it.r]; });
+    items.forEach((it, idx) => {
+      if (idx > 0) {
+        const pv = items[idx - 1];
+        if (it.c > 0) {
+          const x1 = pv.x + wcw + 2, x2 = it.x - 2, ay = it.y + Math.min(pv.h, it.h) * 0.5, mx = (pv.x + wcw + it.x) / 2;
+          s += '<line x1="' + x1.toFixed(2) + '" x2="' + (x2 - 4).toFixed(2) + '" y1="' + ay.toFixed(2) + '" y2="' + ay.toFixed(2) + '" stroke="#000" stroke-width="0.75"/><path d="M' + (x2 - 5).toFixed(2) + ' ' + (ay - 3).toFixed(2) + 'L' + x2.toFixed(2) + ' ' + ay.toFixed(2) + 'L' + (x2 - 5).toFixed(2) + ' ' + (ay + 3).toFixed(2) + 'Z"/>';
+          if (it.flowParts) {
+            let afz = +(fs * 0.78).toFixed(2);
+            const mw0 = Math.max(...it.flowParts.map(p => textW(p.trim(), afz, false)));
+            if (mw0 > colGap - 6) afz = +(afz * (colGap - 6) / mw0).toFixed(2);
+            const ys = it.flowParts.length === 3 ? [ay - afz * 1.45, ay - afz * 0.35, ay + afz * 1.1] : [ay - afz * 0.4, ay + afz * 1.05];
+            s += '<text x="' + mx.toFixed(2) + '" y="' + ys[0].toFixed(2) + '" font-size="' + afz + '" text-anchor="middle" class="flow" data-job="' + it.uid + '">' + it.flowParts.map((p, k) => '<tspan x="' + mx.toFixed(2) + '" y="' + ys[k].toFixed(2) + '">' + esc(p) + '</tspan>').join('') + '</text>';
+          }
+        } else {
+          const px = pv.x + wcw / 2, py = pv.y + pv.h + 2, cx0 = it.x + wcw / 2, cy2 = it.y - 2, rb = rowY[pv.r] + rowH[pv.r], ry = rb + rowGap * 0.72;
+          s += '<path d="M' + px.toFixed(2) + ' ' + py.toFixed(2) + 'L' + px.toFixed(2) + ' ' + ry.toFixed(2) + 'L' + cx0.toFixed(2) + ' ' + ry.toFixed(2) + 'L' + cx0.toFixed(2) + ' ' + (cy2 - 4).toFixed(2) + '" fill="none" stroke="#000" stroke-width="0.75"/><path d="M' + (cx0 - 3).toFixed(2) + ' ' + (cy2 - 5).toFixed(2) + 'L' + cx0.toFixed(2) + ' ' + cy2.toFixed(2) + 'L' + (cx0 + 3).toFixed(2) + ' ' + (cy2 - 5).toFixed(2) + 'Z"/>';
+          if (it.flowParts) {
+            const lbl = it.flowParts.join(''), maxW = Math.max(40, px - cx0 - 12);
+            let rfz = +(fs * 0.85).toFixed(2);
+            const tw0 = textW(lbl, rfz, false);
+            if (tw0 > maxW) rfz = +(rfz * maxW / tw0).toFixed(2);
+            s += T(W / 2, rb + rowGap * 0.46, lbl, rfz, ' text-anchor="middle" class="flow" data-job="' + it.uid + '"');
+          }
+        }
+      }
+      s += '<g class="card" data-job="' + it.uid + '"><rect x="' + it.x.toFixed(2) + '" y="' + it.y.toFixed(2) + '" width="' + wcw.toFixed(2) + '" height="' + it.h.toFixed(2) + '" rx="4" fill="#fff" stroke="' + (it.side ? '#cccccc' : '#000') + '" stroke-width="0.5"' + (it.side ? ' stroke-dasharray="2 2"' : '') + '/>';
+      s += '<rect x="' + it.x.toFixed(2) + '" y="' + it.y.toFixed(2) + '" width="5" height="' + it.h.toFixed(2) + '" fill="' + it.col + '"/>';
+      let ty = it.y + fs * 0.6;
+      it.lines.forEach(([t, z, b]) => { ty += lh; s += T(it.x + 10, ty - lh * 0.25, clip(t, z, it.tw, b), z, (b ? ' font-weight="bold"' : '') + (it.side ? ' fill="#888"' : '')); });
+      let my = it.y + it.textH + 2; const mx = it.x + 10;
+      it.ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + mx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
+      it.fscs.forEach(f => { s += fscPanel(f, mx, my, Math.min(it.mw, fs * 22), fscH); my += fscH + 4; });
+      s += '</g>';
+    });
+    const hidden = Object.keys(S.jobs).length - P.jobs.length;
+    let H = rowY[nRows - 1] + rowH[nRows - 1] + pad;
+    if (!opt.showSide && hidden > 0) { H += fs * 1.6; s += T(pad, H - pad, clip(hidden + ' other job' + (hidden === 1 ? '' : 's') + ' not on the path to ' + S.finalUid + ' not shown.', fs * 0.85, W - 2 * pad, false), fs * 0.85, ' fill="#666" class="footnote"'); }
+    return {svg: '<svg xmlns="http://www.w3.org/2000/svg" width="' + W.toFixed(2) + 'pt" height="' + H.toFixed(2) + 'pt" viewBox="0 0 ' + W.toFixed(2) + ' ' + H.toFixed(2) + '" font-family="' + esc(opt.font) + '" fill="#000"><rect width="100%" height="100%" fill="#fff"/>' + s + '</svg>', W, H, P};
+  }
+  const card = (uid, idx) => {
+    const media = S.images.some(im => im.job === uid) || S.fsc.some(f => f.job === uid), tw = media ? cw * 0.5 : cw - 12, mw = cw - tw - 24;
+    const d = jobSpec(uid, idx, tw, mw), mh = d.imH + (d.fscs.length ? fs * 14 * d.fscs.length : 0), h = Math.max(d.textH, mh + 8);
+    // arrow with the inflow count
+    if (idx > 0) {
+      const ax = pad + 18, y1 = y - gap + 2, y2 = y - 2;
+      s += '<line x1="' + ax + '" x2="' + ax + '" y1="' + y1.toFixed(2) + '" y2="' + (y2 - 4).toFixed(2) + '" stroke="#000" stroke-width="0.75"/><path d="M' + (ax - 3) + ' ' + (y2 - 5).toFixed(2) + 'L' + ax + ' ' + y2.toFixed(2) + 'L' + (ax + 3) + ' ' + (y2 - 5).toFixed(2) + 'Z"/>';
+      if (d.inf.n != null) s += T(ax + 8, (y1 + y2) / 2 + fs * 0.35, fmtN(d.inf.n) + ' ' + unit(d.inf.typ) + d.pct, fs, ' class="flow" data-job="' + uid + '"');
+    }
+    s += '<g class="card" data-job="' + uid + '"><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="' + cw + '" height="' + h.toFixed(2) + '" rx="4" fill="#fff" stroke="' + (d.side ? '#cccccc' : '#000') + '" stroke-width="0.5"' + (d.side ? ' stroke-dasharray="2 2"' : '') + '/>';
+    s += '<rect x="' + pad + '" y="' + y.toFixed(2) + '" width="5" height="' + h.toFixed(2) + '" fill="' + d.col + '"/>';
+    let ty = y + fs * 0.6;
+    d.lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, tw, b), z, (b ? ' font-weight="bold"' : '') + (d.side ? ' fill="#888"' : '')); });
+    let my = y + 4; const mx = pad + 12 + tw + 6;
+    d.ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + mx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
+    d.fscs.forEach(f => { s += fscPanel(f, mx, my, Math.min(mw, fs * 22), fs * 14); my += fs * 14; });
+    s += '</g>'; y += h + gap;
+  };
+  list.forEach(card);
+  if (hasFit) {
+    const ftw = fit.length ? cw * 0.5 : cw - 16, fmw = cw - ftw - 24, fmx = pad + 12 + ftw + 6, fd = fitSpec(ftw, fmw);
+    const h = Math.max(fd.textH, fd.imH + 8), ax = pad + 18;
     if (list.length) s += '<line x1="' + ax + '" x2="' + ax + '" y1="' + (y - gap + 2).toFixed(2) + '" y2="' + (y - 6).toFixed(2) + '" stroke="#000" stroke-width="0.75"/><path d="M' + (ax - 3) + ' ' + (y - 7).toFixed(2) + 'L' + ax + ' ' + (y - 2).toFixed(2) + 'L' + (ax + 3) + ' ' + (y - 7).toFixed(2) + 'Z"/>';
     s += '<g class="card" data-job="fit"><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="' + cw + '" height="' + h.toFixed(2) + '" rx="4" fill="#fff" stroke="#000" stroke-width="0.5"/><rect x="' + pad + '" y="' + y.toFixed(2) + '" width="5" height="' + h.toFixed(2) + '" fill="' + STAGE_COL['Model fit'] + '"/>';
-    let ty = y + fs * 0.6; lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, ftw, b), z, b ? ' font-weight="bold"' : ''); });
-    let my = y + 4; ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + fmx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
+    let ty = y + fs * 0.6; fd.lines.forEach(([t, z, b]) => { ty += lh; s += T(pad + 12, ty - lh * 0.25, clip(t, z, ftw, b), z, b ? ' font-weight="bold"' : ''); });
+    let my = y + 4; fd.ims.forEach(o => { s += '<image href="' + o.im.url + '" x="' + fmx.toFixed(2) + '" y="' + my.toFixed(2) + '" width="' + o.w.toFixed(2) + '" height="' + o.h.toFixed(2) + '"/>'; my += o.h + 4; });
     s += '</g>'; y += h + gap;
   }
   const hidden = Object.keys(S.jobs).length - P.jobs.length;
@@ -865,7 +930,7 @@ function render() {
   $('dropNote').textContent = dropHint;
   $('fitModel').value = S.fit.model; $('fitCC').value = S.fit.cc; $('fitNote').value = S.fit.note;
   $('pdbNote').textContent = S.pdb ? S.pdb.name + ' · ' + S.pdb.chains.length + ' chain' + (S.pdb.chains.length === 1 ? '' : 's') + ', ' + fmtN(S.pdb.residues) + ' residues, ' + fmtN(S.pdb.atoms) + ' non-H atoms' : '';
-  $('o-widthMM').value = String(opt.widthMM); $('o-fs').value = opt.fs; $('o-showSide').checked = opt.showSide; $('o-showParams').checked = opt.showParams; $('o-fscMainOnly').checked = opt.fscMainOnly; $('o-dpi').value = String(opt.dpi);
+  $('o-widthMM').value = String(opt.widthMM); $('o-layout').value = opt.layout === 'wide' ? 'wide' : 'tall'; $('o-fs').value = opt.fs; $('o-showSide').checked = opt.showSide; $('o-showParams').checked = opt.showParams; $('o-fscMainOnly').checked = opt.fscMainOnly; $('o-dpi').value = String(opt.dpi);
   if (!fig) { $('paper').innerHTML = '<div id="empty">Load local files (.mrc, .pdb/.cif, FSC, images), a cryoSPARC project, or the example data to draw the workflow.</div>'; $('figNote').textContent = ''; return; }
   $('paper').innerHTML = fig.svg;
   $('figNote').textContent = (S.finalUid ? fig.P.jobs.length + ' jobs on the path to ' + S.finalUid : 'Model fit') + ' · ' + opt.widthMM + ' mm wide';
@@ -1009,6 +1074,7 @@ $('fscApix').onchange = e => { S.fscUser.apix = e.target.value; render(); };
 $('imgList').onchange = e => { const i = e.target.dataset.img; if (i != null && S.images[i]) { S.images[i].job = e.target.value; render(); } };
 ['fitModel', 'fitCC', 'fitNote'].forEach(id => { $(id).onchange = e => { S.fit[id === 'fitModel' ? 'model' : id === 'fitCC' ? 'cc' : 'note'] = e.target.value; render(); }; });
 $('o-widthMM').onchange = e => { opt.widthMM = +e.target.value; saveOpt(); render(); };
+$('o-layout').onchange = e => { opt.layout = e.target.value === 'wide' ? 'wide' : 'tall'; saveOpt(); render(); };
 $('o-fs').onchange = e => { const v = +e.target.value; if (v >= 5 && v <= 14) { opt.fs = v; saveOpt(); } render(); };
 $('o-showSide').onchange = e => { opt.showSide = e.target.checked; saveOpt(); render(); };
 $('o-showParams').onchange = e => { opt.showParams = e.target.checked; saveOpt(); render(); };
