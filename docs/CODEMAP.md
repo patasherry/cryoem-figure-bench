@@ -14,17 +14,17 @@
 | 188–243 | `parsing: .cs (NumPy .npy)` | `npyRows`: row count from the `.npy` header only |
 | 244–256 | `parsing: MRC header` | `mrcHeader`: grid size, mode and pixel size (cell length / sampling) |
 | 257–307 | `parsing: FSC` | `parseFscText` (GUI `[txt]`), `parseFscXml` (EMDB XML), `defaultCurve`, `fscCross` (0.143 crossing), `fscScale`, `fscResolution` |
-| 308–365 | `parsing: PDB / mmCIF` | `parsePdb` and `parseCif`: model id, polymer chains, residue and non-H atom counts, ligands, mean B-factor and `CC_mask` |
-| 366–536 | `loading` | `loadFiles`: sorts dropped files by type and attaches them to jobs (or standalone cards without `job.json`); `afterLoad` |
-| 537–590 | `job graph` | `STAGES` (job type to stage), `stageOf`, `defaultFinal`, `pathTo` (final job and ancestors), `inflow` / `outflow` (counts on arrows), `PARAMS` (key parameters shown) |
-| 591–595 | `figure: shared bits` | Text measuring, clipping and the `<text>` helper |
-| 596–686 | `figure: FSC panel` | `fscPanel`: FSC curves, 0.143 line and the resolution label |
-| 687–772 | `figure: workflow` | `buildFigure`: one card per job on the path, arrows with counts and percent kept, images, FSC, model-fit card, footnote |
-| 773–834 | `UI` | Side panel: warnings, job list and details, FSC controls, image assignment, `render` |
-| 835–879 | `export` | Save SVG and PNG (300/600/1200 dpi) |
-| 880–892 | `projects` | Project JSON (`app`, `schemaVersion`), `openProject` |
-| 893–907 | `example data` | The synthetic example set (same as `tests/data/synth`) |
-| 908–990 | `events` | Buttons, inputs, drag and drop of files and folders |
+| 308–404 | `parsing: PDB / mmCIF` | `parsePdb` and `parseCif`: model id, polymer chains, residue and non-H atom counts, ligands, mean B-factor and `CC_mask` |
+| 405–575 | `loading` | `loadFiles`: sorts dropped files by type and attaches them to jobs (or standalone cards without `job.json`); `afterLoad` |
+| 576–629 | `job graph` | `STAGES` (job type to stage), `stageOf`, `defaultFinal`, `pathTo` (final job and ancestors), `inflow` / `outflow` (counts on arrows), `PARAMS` (key parameters shown) |
+| 630–634 | `figure: shared bits` | Text measuring, clipping and the `<text>` helper |
+| 635–725 | `figure: FSC panel` | `fscPanel`: FSC curves, 0.143 line and the resolution label |
+| 726–811 | `figure: workflow` | `buildFigure`: one card per job on the path, arrows with counts and percent kept, images, FSC, model-fit card, footnote |
+| 812–873 | `UI` | Side panel: warnings, job list and details, FSC controls, image assignment, `render` |
+| 874–918 | `export` | Save SVG and PNG (300/600/1200 dpi) |
+| 919–931 | `projects` | Project JSON (`app`, `schemaVersion`), `openProject` |
+| 932–946 | `example data` | The synthetic example set (same as `tests/data/synth`) |
+| 947–1029 | `events` | Buttons, inputs, drag and drop of files and folders |
 <!-- sections:end -->
 
 ## Where to change X
