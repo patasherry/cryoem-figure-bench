@@ -34,6 +34,15 @@
     "fsc_tightmask": 2.6963,
     "fsc_noisesub": 2.6435
   },
+  "fsc_gui_res_A": {
+    "fsc_nomask": 3.3985,
+    "fsc_sphericalmask": 3.1415,
+    "fsc_loosemask": 2.9499,
+    "fsc_tightmask": 2.6963,
+    "fsc_noisesub_raw": 2.6734,
+    "fsc_noisesub_true": 3.097,
+    "fsc_noisesub": 2.6435
+  },
   "fsc_default": "fsc_noisesub",
   "cs_rows": {
     "J4_exposures_accepted.cs": 4390,

@@ -6,7 +6,8 @@ Writes tests/data/synth/:
   J4_exposures_accepted.cs   NumPy .npy file with 4390 rows (cross-check of num_items)
   J4_000_exposures_accepted.cs  same group, 4000 rows (an older version), to trigger the mismatch warning
   J13_map_sharp.mrc          64^3 mode-0 map, pixel size 1.06 A
-  J13_fsc.txt                FSC text in the GUI's [txt] layout (header + columns)
+  J13_fsc.txt                FSC text in the 4-column layout (header + columns)
+  J13_fsc_gui.txt            FSC text with the full 8-column cryoSPARC GUI [txt] header (O-2)
   J13_fsc_corrected.xml      EMDB-friendly FSC XML (x in 1/A)
   J7_2D_classes.png, chimerax_final_fit.png   small images
   expected.json          the answers the suites check, computed here independently of the app
@@ -160,6 +161,22 @@ def crossing_res(ks, fs, thr=0.143):
     return None
 expected_fsc = {c: round(crossing_res(K, cols[c]), 4) for c in cols}
 
+# Full 8-column cryoSPARC GUI [txt] layout confirmed in O-2 (#2): fsc_noisesub_true precedes fsc_noisesub
+GUI_CURVES = {
+    'fsc_nomask': (3.40, 1.6),
+    'fsc_sphericalmask': (3.15, 1.5),
+    'fsc_loosemask': (2.95, 1.4),
+    'fsc_tightmask': (2.70, 1.3),
+    'fsc_noisesub_raw': (2.68, 1.3),
+    'fsc_noisesub_true': (3.10, 1.5),
+    'fsc_noisesub': (2.65, 1.3),
+}
+gui_cols = {name: [round(logistic(k, k0_for(r, w), w), 6) for k in K] for name, (r, w) in GUI_CURVES.items()}
+with open(os.path.join(OUT, 'J13_fsc_gui.txt'), 'w') as f:
+    f.write('wave_number\t' + '\t'.join(gui_cols) + '\n')
+    for i, k in enumerate(K): f.write('%d\t' % k + '\t'.join('%.6f' % gui_cols[c][i] for c in gui_cols) + '\n')
+expected_fsc_gui = {c: round(crossing_res(K, gui_cols[c]), 4) for c in gui_cols}
+
 # EMDB XML: x = spatial frequency 1/A, for the corrected curve
 with open(os.path.join(OUT, 'J13_fsc_corrected.xml'), 'w') as f:
     f.write('<fsc title="J13 corrected FSC" xaxis="Resolution (A-1)" yaxis="Correlation Coefficient">\n')
@@ -247,7 +264,7 @@ expected = {
     'path': ['J1', 'J2', 'J3', 'J4', 'J5', 'J6', 'J7', 'J8', 'J9', 'J10', 'J11', 'J12', 'J13', 'J14'],
     'side': ['J15', 'J16'],
     'edge_counts': {'J4>J5': 4390, 'J6>J7': 1744210, 'J8>J9': 912455, 'J10>J11': 512004},
-    'fsc_box': BOX, 'fsc_apix': APIX, 'fsc_res_A': expected_fsc, 'fsc_default': 'fsc_noisesub',
+    'fsc_box': BOX, 'fsc_apix': APIX, 'fsc_res_A': expected_fsc, 'fsc_gui_res_A': expected_fsc_gui, 'fsc_default': 'fsc_noisesub',
     'cs_rows': {'J4_exposures_accepted.cs': 4390, 'J4_000_exposures_accepted.cs': 4000},
     'ctf': {
         'fit_median_A': ctf_j4['fit_median_A'],

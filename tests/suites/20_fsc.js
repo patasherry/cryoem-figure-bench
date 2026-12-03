@@ -198,4 +198,75 @@ suite('20_fsc', async ({check, attempt, open, H, allJobs, syn, EXP}) => {
     check('fsc-ymin-clip-and-halo', ok, JSON.stringify({r, pMain, pDual, errs: o.errs}));
   });
   await o.close();
+
+  // Full O-2 (#2) cryoSPARC [txt] header: fsc_noisesub beats preceding fsc_noisesub_true, plain labels in menu & card, raw column in #fscNote (#9)
+  o = await open(); h = H(o.p);
+  await attempt('plain-curve-labels', async () => {
+    await h.loadFiles(allJobs().concat([syn('J13_fsc_gui.txt'), syn('J13_map_sharp.mrc')]));
+    const defVal = await o.p.$eval('#fscCurve', s => s.value);
+    const defRes = await res(o.p);
+    const opts = await o.p.$$eval('#fscCurve option', os => os.map(x => [x.value, x.textContent]));
+    const wantOpts = [
+      ['fsc_nomask', 'No mask'],
+      ['fsc_sphericalmask', 'Spherical mask'],
+      ['fsc_loosemask', 'Loose mask'],
+      ['fsc_tightmask', 'Tight mask'],
+      ['fsc_noisesub_raw', 'Corrected (raw)'],
+      ['fsc_noisesub_true', 'Corrected (unclamped)'],
+      ['fsc_noisesub', 'Corrected'],
+    ];
+    const cardDef = await h.cardText('J13'), noteDef = await h.text('#fscNote');
+    const svg183 = await h.exportSvg(), box183 = await h.svgBoxes(svg183), info183 = parseFscSvg(svg183);
+
+    const pairs = [
+      ['fsc_noisesub', 'Corrected'],
+      ['fsc_tightmask', 'Tight mask'],
+      ['fsc_loosemask', 'Loose mask'],
+      ['fsc_sphericalmask', 'Spherical mask'],
+      ['fsc_nomask', 'No mask'],
+    ];
+    let switchOk = true;
+    for (const [col, plain] of pairs) {
+      await o.p.selectOption('#fscCurve', {label: plain});
+      const v = await o.p.$eval('#fscCurve', s => s.value), r = await res(o.p);
+      const ct = await h.cardText('J13'), nt = await h.text('#fscNote');
+      if (v !== col || !near(r, EXP.fsc_gui_res_A[col], 0.006) ||
+          !ct.includes('Resolution ' + EXP.fsc_gui_res_A[col].toFixed(2) + ' Å (FSC 0.143, ' + plain + ')') ||
+          !nt.includes('J13_fsc_gui.txt') || !nt.includes(col)) { switchOk = false; break; }
+    }
+    await o.p.selectOption('#fscCurve', EXP.fsc_default);
+    await o.p.selectOption('#o-widthMM', '89');
+    const svg89 = await h.exportSvg(), box89 = await h.svgBoxes(svg89), info89 = parseFscSvg(svg89);
+    await o.p.selectOption('#o-widthMM', '183');
+
+    // Project JSON round-trip preserves selected curve, plain labels, raw note, and SVG
+    const beforeSvg = await h.svg(), pj = await h.download('#projSave');
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'gui-fsc.json', mimeType: 'application/json', buffer: pj.buf});
+    await o.p.waitForTimeout(250);
+    const rtVal = await o.p.$eval('#fscCurve', s => s.value);
+    const rtLbl = await o.p.$eval('#fscCurve option:checked', x => x.textContent);
+    const rtNote = await h.text('#fscNote'), afterSvg = await h.svg();
+
+    // EMDB XML also shows 'Corrected' on menu & card while keeping 'fsc_corrected' in #fscNote
+    await o.p.click('#clearBtn');
+    await h.loadFiles(allJobs().concat([syn('J13_fsc_corrected.xml')]));
+    const xmlOpt = await o.p.$eval('#fscCurve option:checked', x => [x.value, x.textContent]);
+    const xmlCard = await h.cardText('J13'), xmlNote = await h.text('#fscNote');
+
+    const ok = defVal === EXP.fsc_default &&
+      near(defRes, EXP.fsc_gui_res_A.fsc_noisesub, 0.006) && near(defRes, EXP.fsc_res_A.fsc_noisesub, 0.006) &&
+      JSON.stringify(opts) === JSON.stringify(wantOpts) &&
+      cardDef.includes('Resolution ' + EXP.fsc_gui_res_A.fsc_noisesub.toFixed(2) + ' Å (FSC 0.143, Corrected)') &&
+      !svg183.includes('FSC 0.143, fsc_') &&
+      noteDef.includes('J13_fsc_gui.txt') && noteDef.includes('fsc_noisesub') && noteDef.includes('box 64 px, 1.06 Å/px from map J13_map_sharp.mrc') &&
+      switchOk && box183.clipped.length === 0 && info183 && info183.inCard &&
+      box89.clipped.length === 0 && info89 && info89.inCard &&
+      rtVal === 'fsc_noisesub' && rtLbl === 'Corrected' && rtNote.includes('fsc_noisesub') && afterSvg === beforeSvg &&
+      JSON.stringify(xmlOpt) === JSON.stringify(['fsc_corrected', 'Corrected']) &&
+      xmlCard.includes('Resolution ' + EXP.fsc_res_A.fsc_noisesub.toFixed(2) + ' Å (FSC 0.143, Corrected)') &&
+      xmlNote.includes('fsc_corrected') && o.errs.length === 0;
+    check('plain-curve-labels', ok, JSON.stringify({defVal, defRes, opts, cardDef, noteDef, switchOk, clip183: box183.clipped, clip89: box89.clipped, rtVal, rtLbl, xmlOpt, xmlNote, errs: o.errs}));
+  });
+  await o.close();
 });
