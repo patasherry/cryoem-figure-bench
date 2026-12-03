@@ -13,6 +13,7 @@
 | 161–187 | `parsing: job.json` | `parseJobDoc` (trims a cryoSPARC job document), `connections` (which parent output fed which input), `param`, `outGroup` |
 | 188–243 | `parsing: .cs (NumPy .npy)` | `npyRows`: row count from the `.npy` header only |
 | 244–256 | `parsing: MRC header` | `mrcHeader`: grid size, mode and pixel size (cell length / sampling) |
+| 257–298 | `parsing: MRC data` | `isMrcStackName` and `mrcMontage`: 2D class average `.mrc` stack reader (mode 2 float32, extended header) and tile montage |
 | 257–307 | `parsing: FSC` | `parseFscText` (GUI `[txt]`), `parseFscXml` (EMDB XML), `defaultCurve`, `fscCross` (0.143 crossing), `fscScale`, `fscResolution` |
 | 308–404 | `parsing: PDB / mmCIF` | `parsePdb` and `parseCif`: model id, polymer chains, residue and non-H atom counts, ligands, mean B-factor and `CC_mask` |
 | 405–575 | `loading` | `loadFiles`: sorts dropped files by type and attaches them to jobs (or standalone cards without `job.json`); `afterLoad` |
