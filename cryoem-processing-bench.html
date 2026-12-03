@@ -159,7 +159,7 @@ const blank = () => ({jobs: {}, cs: [], maps: {}, fsc: [], images: [], pdb: null
 let S = blank();
 
 /* ---------- parsing: job.json ---------- */
-const JOB_KEEP = ['project_uid', 'uid', 'uid_num', 'type', 'title', 'status', 'created_at', 'parents', 'children', 'input_slot_groups', 'output_result_groups', 'output_results', 'params_spec', 'version', 'auto', 'autoSlot', 'manual', 'note', 'order'];
+const JOB_KEEP = ['project_uid', 'uid', 'uid_num', 'type', 'title', 'status', 'created_at', 'parents', 'children', 'input_slot_groups', 'output_result_groups', 'output_results', 'params_spec', 'params_base', 'version', 'auto', 'autoSlot', 'manual', 'note', 'order'];
 /* Returns a trimmed job document, or null when the JSON is not a cryoSPARC job document. Tolerates job_type for type. */
 function parseJobDoc(obj) {
   if (!obj || typeof obj !== 'object') return null;
@@ -172,7 +172,8 @@ function parseJobDoc(obj) {
   d.input_slot_groups = Array.isArray(d.input_slot_groups) ? d.input_slot_groups.filter(s => s && typeof s === 'object' && !Array.isArray(s)).map(s => s.connections == null || Array.isArray(s.connections) ? s : Object.assign({}, s, {connections: []})) : [];
   d.output_result_groups = Array.isArray(d.output_result_groups) ? d.output_result_groups.filter(g => g && typeof g === 'object' && !Array.isArray(g)) : [];
   if (Array.isArray(d.output_results)) d.output_results = d.output_results.filter(r => r && typeof r === 'object' && !Array.isArray(r)).map(r => { const o = {group_name: String(r.group_name || r.group || ''), name: String(r.name || ''), metafiles: Array.isArray(r.metafiles) ? r.metafiles.map(m => typeof m === 'string' ? m : null) : []}; if (Array.isArray(r.versions)) o.versions = r.versions.map(v => typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : (typeof v === 'string' && /^\s*\d+\s*$/.test(v) ? v.trim() : null)); if (r.passthrough) o.passthrough = true; return o; }); else delete d.output_results;
-  d.params_spec = d.params_spec && typeof d.params_spec === 'object' ? d.params_spec : {};
+  d.params_spec = d.params_spec && typeof d.params_spec === 'object' && !Array.isArray(d.params_spec) ? d.params_spec : {};
+  if (d.params_base && typeof d.params_base === 'object' && !Array.isArray(d.params_base)) { const pb = {}; PARAMS.forEach(([k]) => { if (!(k in d.params_base)) return; const r = d.params_base[k], v = r && typeof r === 'object' ? ('value' in r ? r.value : undefined) : r; if (v !== undefined && v !== null && (typeof v === 'string' ? v.trim() !== '' : (typeof v === 'number' && isFinite(v)) || typeof v === 'boolean')) pb[k] = v; }); if (Object.keys(pb).length) d.params_base = pb; else delete d.params_base; } else delete d.params_base;
   return d;
 }
 /* Input connections of a job: [{job_uid, group_name, type, slot}] */
@@ -182,7 +183,7 @@ function connections(j) {
   if (!out.length) j.parents.forEach(p => out.push({job_uid: p, group_name: '', type: '', slot: ''}));
   return out;
 }
-const param = (j, k) => { const p = j.params_spec[k]; return p && typeof p === 'object' && 'value' in p ? p.value : p; };
+const param = (j, k) => { const val = o => { if (!o || !(k in o)) return undefined; const p = o[k], v = p && typeof p === 'object' ? ('value' in p ? p.value : undefined) : p; return v === null || v === '' || (typeof v === 'string' && !v.trim()) || (typeof v === 'number' && !isFinite(v)) || (v && typeof v === 'object') ? undefined : v; }, sv = val(j && j.params_spec); return sv !== undefined ? sv : val(j && j.params_base); };
 const outGroup = (j, name) => j.output_result_groups.find(g => g.name === name);
 
 /* ---------- parsing: .cs (NumPy .npy) ---------- */
@@ -595,7 +596,9 @@ const MANUAL_STAGES = [['Import', 'import_movies', 'exposure'], ['Motion correct
   ['Refinement', 'nonuniform_refine_new', 'particle'], ['CTF / motion refinement', 'ctf_refine', 'particle'], ['Post-processing', 'sharpen', 'particle']];
 const STAGE_COL = {'Import': OI[7], 'Motion correction': OI[4], 'CTF estimation': OI[4], 'Exposure curation': OI[4], 'Particle picking': OI[1], 'Extraction': OI[1],
   '2D classification': OI[2], 'Ab-initio': OI[3], '3D classification': OI[3], 'Refinement': OI[0], 'CTF / motion refinement': OI[0], 'Post-processing': OI[5], 'Model fit': OI[5], 'Other': '#999999'};
-function stageOf(j) { const t = (j.type || '').toLowerCase(); for (const [name, re] of STAGES) if (re.test(t)) return name; return 'Other'; }
+function stageOf(j) { const t = (j && j.type || '').toLowerCase(); for (const [name, re] of STAGES) if (re.test(t)) return name; const raw = String(j && j.title || '').trim(); if (raw && !/^new job\s+j\d+$/i.test(raw)) { const tl = raw.toLowerCase(), tu = tl.replace(/[\s-]+/g, '_'); for (const [name, re] of STAGES) if (tl.includes(name.toLowerCase()) || tu.includes(name.toLowerCase().replace(/[\s-]+/g, '_')) || re.test(tl) || re.test(tu)) return name; } return 'Other'; }
+const TYPE_NAMES = {homo_refine: 'Homogeneous Refinement', nonuniform_refine: 'Non-uniform Refinement', local_refine: 'Local Refinement', homo_local_refine: 'Local Refinement', hetero_refine: 'Heterogeneous Refinement', helix_refine: 'Helical Refinement', homo_reconstruct: 'Homogeneous Reconstruction', homo_abinit: 'Ab-Initio Reconstruction', homo_abinit_refine: 'Ab-Initio Reconstruction', hetero_abinit: 'Ab-Initio Reconstruction', class_2d: '2D Classification', select_2d: 'Select 2D Classes', auto_select_2d: 'Auto Select 2D Classes', class_3d: '3D Classification', var_3d: '3D Variability', var_3d_disp: '3D Variability Display', sym_expand: 'Symmetry Expansion', particle_subtract: 'Particle Subtraction', patch_motion_correction: 'Patch Motion Correction', local_motion_correction: 'Local Motion Correction', reference_motion_correction: 'Reference Motion Correction', patch_ctf_estimation: 'Patch CTF Estimation', ctf_estimation: 'CTF Estimation', curate_exposures: 'Exposure Curation', extract_micrographs: 'Extract From Micrographs', ctf_refine_global: 'Global CTF Refinement', ctf_refine_local: 'Local CTF Refinement', ctf_refine: 'CTF Refinement', ews_correct: 'Ewald Sphere Correction', sharpen: 'Sharpening Tools', flex_reconstruct: '3DFlex Reconstruction', flex_highres_reconstruct: '3DFlex High-Res Reconstruction', flex_train: '3DFlex Training', flex_data_prep: '3DFlex Data Prep'};
+function jobTitle(j) { const t = String(j && j.title || '').trim(); if (t && !/^New Job\s+J\d+$/i.test(t)) return t; const raw = String(j && j.type || '').trim(); if (!raw) return ''; let k = raw.toLowerCase().replace(/^new_/, ''); while (/^.+_(?:new|multi|gpu|cpu|parallel|v\d+)$/.test(k)) k = k.replace(/_(?:new|multi|gpu|cpu|parallel|v\d+)$/, ''); return TYPE_NAMES[k] || k.split(/_+/).filter(Boolean).map(w => /^(?:2d|3d|ctf|fsc|gpu|eer|mrc|rtp)$/.test(w) ? w.toUpperCase() : w === 'homo' ? 'Homogeneous' : w === 'hetero' ? 'Heterogeneous' : w === 'nonuniform' ? 'Non-uniform' : w === 'abinit' ? 'Ab-Initio' : w === 'refine' ? 'Refinement' : w[0].toUpperCase() + w.slice(1)).join(' '); }
 const LATE = ['Refinement', 'Post-processing', 'CTF / motion refinement'];
 function defaultFinal() {
   const js = Object.values(S.jobs).filter(j => j.status !== 'failed' && j.status !== 'killed').sort((a, b) => jobOrd(b) - jobOrd(a) || b.uid_num - a.uid_num);
@@ -621,9 +624,14 @@ function outflow(j, onPath) {
   const typ = gs.some(g => g.type === 'particle') ? 'particle' : gs.some(g => g.type === 'exposure') ? 'exposure' : gs.some(g => g.type === 'template') ? 'template' : '';
   return gs.filter(g => g.type === typ && g.num_items > 0 && !(typ === 'particle' && /^templates?_/i.test(g.name || ''))).map(g => ({name: g.name || '', type: g.type, n: g.num_items, used: used.has(g.name)}));
 }
-const PARAMS = [['psize_A', v => v + ' Å/px'], ['accel_kv', v => v + ' kV'], ['total_dose_e_per_A2', v => v + ' e⁻/Å²'], ['diameter', v => 'Ø ' + v + ' Å'], ['box_size_pix', v => 'box ' + v + ' px'],
-  ['class2D_K', v => v + ' classes'], ['abinit_K', v => v + ' classes'], ['refine_symmetry', v => v + ' symmetry'], ['sharpen_bfactor', v => 'B = ' + v + ' Å²']];
-const paramLine = j => PARAMS.map(([k, f]) => { const v = param(j, k); return v === undefined || v === null || v === '' ? '' : f(v); }).concat(j.note || '').filter(Boolean).join(' · ');
+const PARAMS = [['psize_A', v => v + ' Å/px'], ['accel_kv', v => v + ' kV'], ['total_dose_e_per_A2', v => v + ' e⁻/Å²'],
+  ['output_fcrop_factor', v => { if (typeof v === 'boolean') return ''; const m = typeof v === 'string' && /^\s*(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*$/.exec(v), n = m ? +m[1] / +m[2] : +v; return isFinite(n) && n > 0 && n !== 1 ? +(1 / n).toFixed(2) + '× F-crop' : ''; }],
+  ['diameter', v => 'Ø ' + v + ' Å'], ['box_size_pix', v => 'box ' + v + ' px'], ['bin_size_pix', v => typeof v !== 'boolean' && isFinite(+v) && +v > 0 ? 'crop ' + +v + ' px' : ''],
+  ['class2D_K', v => v + ' classes'], ['abinit_K', v => v + ' classes'], ['refine_symmetry', v => v + ' symmetry'],
+  ['sigma_prior_r', (v, j) => /local_refine/i.test(j.type) && typeof v !== 'boolean' && isFinite(+v) && +v > 0 ? 'rot prior ' + +v + '°' : ''],
+  ['sigma_prior_s', (v, j) => /local_refine/i.test(j.type) && typeof v !== 'boolean' && isFinite(+v) && +v > 0 ? 'shift prior ' + +v + ' Å' : ''],
+  ['sharpen_bfactor', v => 'B = ' + v + ' Å²']];
+const paramLine = j => PARAMS.map(([k, f]) => { const v = param(j, k); return v === undefined || v === null || v === '' ? '' : f(v, j); }).concat(j.note || '').filter(Boolean).join(' · ');
 const shortGroup = n => { const s = String(n == null ? '' : n), r = s.replace(/^(?:particles?|exposures?|micrographs?|imported_movies|movies?|templates?|volumes?)_+/i, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim(); return r || s.replace(/_/g, ' ').replace(/\s+/g, ' ').trim() || 'items'; };
 const unit = t => t === 'particle' ? 'particles' : t === 'exposure' ? 'micrographs' : t === 'template' ? 'classes' : 'items';
 
@@ -739,7 +747,7 @@ function buildFigure() {
     const j = S.jobs[uid], st = stageOf(j), side = !onPath.has(uid), col = side ? '#bbbbbb' : STAGE_COL[st] || '#999';
     const imgs = S.images.filter(im => im.job === uid), fscs = S.fsc.filter(f => f.job === uid);
     const media = imgs.length || fscs.length, tw = media ? cw * 0.5 : cw - 12;
-    const lines = [[st, fs * 1.05, true], [uid + ' · ' + (((S.labels && S.labels[uid]) || '').trim() || j.title || j.type) + (j.status && j.status !== 'completed' ? ' (' + j.status + ')' : ''), fs, false]];
+    const lines = [[st, fs * 1.05, true], [uid + ' · ' + (((S.labels && S.labels[uid]) || '').trim() || jobTitle(j)) + (j.status && j.status !== 'completed' ? ' (' + j.status + ')' : ''), fs, false]];
     const mg = j.manual && j.output_result_groups[0], inf = mg ? {typ: mg.type, n: isFinite(mg.num_items) ? mg.num_items : null} : inflow(j);
     const of = outflow(j, onPath);
     if (j.manual) { if (idx === 0 && inf.n != null) lines.push([fmtN(inf.n) + ' ' + unit(inf.typ), fs * 0.9, false]); }
@@ -832,14 +840,14 @@ function renderWarnings(P) {
 }
 function renderJobs(P) {
   const on = new Set(P ? P.jobs : []), all = Object.values(S.jobs).sort(cmpJob);
-  $('finalSel').innerHTML = all.map(j => '<option value="' + j.uid + '"' + (j.uid === S.finalUid ? ' selected' : '') + '>' + j.uid + ' · ' + esc(j.title || j.type) + '</option>').join('');
-  $('jobList').innerHTML = all.map(j => '<li data-job="' + j.uid + '" class="' + (on.has(j.uid) ? 'path' : 'side') + (S.cur === j.uid ? ' cur' : '') + '"><span class="uid">' + j.uid + '</span><input class="jobLabel" type="text" data-job="' + j.uid + '" value="' + esc((S.labels && S.labels[j.uid]) || '') + '" placeholder="' + esc(j.title || j.type) + '" title="' + esc(j.title || j.type) + '" aria-label="Label for ' + j.uid + '"><span class="stg">' + esc(stageOf(j)) + '</span></li>').join('');
+  $('finalSel').innerHTML = all.map(j => '<option value="' + j.uid + '"' + (j.uid === S.finalUid ? ' selected' : '') + '>' + j.uid + ' · ' + esc(jobTitle(j)) + '</option>').join('');
+  $('jobList').innerHTML = all.map(j => { const jt = jobTitle(j); return '<li data-job="' + j.uid + '" class="' + (on.has(j.uid) ? 'path' : 'side') + (S.cur === j.uid ? ' cur' : '') + '"><span class="uid">' + j.uid + '</span><input class="jobLabel" type="text" data-job="' + j.uid + '" value="' + esc((S.labels && S.labels[j.uid]) || '') + '" placeholder="' + esc(jt) + '" title="' + esc(jt) + '" aria-label="Label for ' + j.uid + '"><span class="stg">' + esc(stageOf(j)) + '</span></li>'; }).join('');
   syncJobCur(); }
 function syncJobCur() {
   Array.from($('jobList').children).forEach(li => li.classList.toggle('cur', li.dataset.job === S.cur));
   const j = S.jobs[S.cur], ed = !!(j && (j.manual || j.auto)), loc = ed && isAllLocal();
-  $('stepSave').hidden = !ed; $('stepDel').hidden = !ed; $('stepUp').hidden = !loc; $('stepDown').hidden = !loc;
-  if (ed) $('stepSave').textContent = 'Update ' + j.uid;
+  $('stepSave').hidden = !j; $('stepDel').hidden = !ed; $('stepUp').hidden = !loc; $('stepDown').hidden = !loc;
+  if (j) $('stepSave').textContent = ed ? 'Update ' + j.uid : 'Update ' + j.uid + ' note';
   if (loc) { const ord = Object.values(S.jobs).sort(cmpJob), ix = ord.findIndex(x => x.uid === S.cur); $('stepUp').disabled = ix <= 0; $('stepDown').disabled = ix < 0 || ix >= ord.length - 1; }
   $('jobDetail').textContent = j ? [j.uid + ' ' + j.type + ' (' + (j.status || '?') + ')', 'Stage: ' + stageOf(j), 'Inputs: ' + (connections(j).map(c => c.job_uid + (c.group_name ? '.' + c.group_name : '')).join(', ') || 'none'), 'Outputs: ' + (j.output_result_groups.map(g => g.name + ' ' + fmtN(g.num_items)).join(', ') || 'none')].concat(S.cs.filter(c => c.job === j.uid).map(c => c.name + ': ' + fmtN(c.rows) + ' rows')).join('\n') : ''; }
 function renderFsc() {
@@ -968,7 +976,7 @@ function applyStep(uid, isNew) {
   afterLoad();
 }
 $('stepAdd').onclick = () => { const maxN = Object.values(S.jobs).reduce((a, j) => Math.max(a, j.uid_num || 0), 0); applyStep('J' + (maxN + 1), true); };
-$('stepSave').onclick = () => { if (S.cur && S.jobs[S.cur] && (S.jobs[S.cur].manual || S.jobs[S.cur].auto)) applyStep(S.cur, false); };
+$('stepSave').onclick = () => { const j = S.cur && S.jobs[S.cur]; if (!j) return; if (j.manual || j.auto) applyStep(S.cur, false); else { const nt = $('stepParams').value.trim(); $('stepParams').value = nt; if (nt) j.note = nt; else delete j.note; render(); } };
 function moveStep(dir) {
   if (!S.cur || !S.jobs[S.cur] || !isAllLocal()) return;
   const ord = Object.values(S.jobs).sort(cmpJob), i = ord.findIndex(j => j.uid === S.cur), t = i + dir;
@@ -991,13 +999,14 @@ $('stepDel').onclick = () => {
 const selectJob = e => {
   const li = e.target && e.target.closest && e.target.closest('li[data-job]'); if (!li) return;
   S.cur = li.dataset.job; const j = S.jobs[S.cur];
-  if (j && (j.manual || j.auto)) {
-    $('stepBox').open = true;
-    const st = stageOf(j), m = MANUAL_STAGES.find(x => x[0] === st); if (m) $('stepStage').value = st;
-    $('stepTitle').value = j.title || ''; const g = j.output_result_groups[0];
-    $('stepCount').value = g && isFinite(g.num_items) ? String(g.num_items) : '';
-    if (g && (g.type === 'exposure' || g.type === 'particle')) $('stepUnit').value = g.type; else if (m) $('stepUnit').value = m[2];
-    $('stepParams').value = j.note || '';
+  if (j) {
+    $('stepBox').open = true; $('stepParams').value = j.note || '';
+    if (j.manual || j.auto) {
+      const st = stageOf(j), m = MANUAL_STAGES.find(x => x[0] === st); if (m) $('stepStage').value = st;
+      $('stepTitle').value = j.title || ''; const g = j.output_result_groups[0];
+      $('stepCount').value = g && isFinite(g.num_items) ? String(g.num_items) : '';
+      if (g && (g.type === 'exposure' || g.type === 'particle')) $('stepUnit').value = g.type; else if (m) $('stepUnit').value = m[2];
+    } else $('stepTitle').value = $('stepCount').value = '';
   }
   syncJobCur(); };
 $('jobList').onclick = selectJob; $('jobList').addEventListener('focusin', selectJob);
