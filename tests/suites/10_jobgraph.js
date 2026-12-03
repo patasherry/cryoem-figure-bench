@@ -190,5 +190,136 @@ suite('10_jobgraph', async ({check, attempt, open, H, allJobs, jobFile, EXP}) =>
       wDir.length === 0 && JSON.stringify(cDir) === JSON.stringify(EXP.path) && o.errs.length === 0;
     check('job-json-infinity-nan', ok, 'wFile=' + wFile.join(';') + ' cFile=' + cFile.join(',') + ' t13=' + t13 + ' edges=' + edgesOk + ' strict=' + strictProj + ' wDir=' + wDir.join(';') + ' cDir=' + cDir.join(','));
   });
+  await attempt('params-base-placeholder-title-and-note', async () => {
+    await o.p.click('#clearBtn');
+    o.errs.length = 0;
+    await h2.loadFiles([
+      jbuf({uid: 'J1', type: 'import_movies', title: 'New Job J1', status: 'completed', parents: [], input_slot_groups: [],
+        output_result_groups: [{name: 'imported_movies', type: 'exposure', num_items: 2400, passthrough: false}],
+        params_spec: {}, params_base: {psize_A: {value: null, title: 'Pixel Size'}, accel_kv: {value: 300}, total_dose_e_per_A2: {value: 52}}}),
+      jbuf({uid: 'J2', type: 'patch_motion_correction_multi', title: 'New Job J2', status: 'completed', parents: ['J1'],
+        input_slot_groups: [{name: 'movies', type: 'exposure', connections: [{job_uid: 'J1', group_name: 'imported_movies', type: 'exposure'}]}],
+        output_result_groups: [{name: 'micrographs', type: 'exposure', num_items: 2400, passthrough: false}],
+        params_spec: {compute_num_gpus: {value: 4}}, params_base: {output_fcrop_factor: {value: '1/2'}}}),
+      jbuf({uid: 'J6', type: 'extract_micrographs_multi', title: 'New Job J6', status: 'completed', parents: ['J2'],
+        input_slot_groups: [{name: 'micrographs', type: 'exposure', connections: [{job_uid: 'J2', group_name: 'micrographs', type: 'exposure'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 180000, passthrough: false}],
+        params_spec: {box_size_pix: {value: 256}, bin_size_pix: {value: 128}}, params_base: {}}),
+      jbuf({uid: 'J10', type: 'external_job', title: '3D Classification', status: 'completed', parents: ['J6'],
+        input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J6', group_name: 'particles', type: 'particle'}]}],
+        output_result_groups: [{name: 'particles_class_0', type: 'particle', num_items: 95000, passthrough: false}],
+        params_spec: {}, params_base: {}}),
+      jbuf({uid: 'J11', type: 'external_job', title: 'New Job J11', status: 'completed', parents: ['J6'],
+        input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J6', group_name: 'particles', type: 'particle'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 10000, passthrough: false}],
+        params_spec: {}, params_base: {}}),
+      jbuf({uid: 'J18', type: 'homo_refine_new', title: 'New Job J18', status: 'completed', parents: ['J10'],
+        input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J10', group_name: 'particles_class_0', type: 'particle'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 95000, passthrough: false}, {name: 'volume', type: 'volume', num_items: 1, passthrough: false}],
+        params_spec: {}, params_base: {refine_symmetry: {value: 'C1', title: 'Symmetry'}, sigma_prior_r: {value: 15}, sigma_prior_s: {value: 7}}}),
+      jbuf({uid: 'J22', type: 'nonuniform_refine_new', title: 'New Job J22', status: 'completed', parents: ['J18'],
+        input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J18', group_name: 'particles', type: 'particle'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 95000, passthrough: false}, {name: 'volume', type: 'volume', num_items: 1, passthrough: false}],
+        params_spec: {refine_symmetry: {value: 'C2'}}, params_base: {refine_symmetry: {value: 'C1'}}}),
+      jbuf({uid: 'J44', type: 'new_local_refine', title: 'New Job J44', status: 'completed', parents: ['J22'],
+        input_slot_groups: [{name: 'particles', type: 'particle', connections: [{job_uid: 'J22', group_name: 'particles', type: 'particle'}]}],
+        output_result_groups: [{name: 'particles', type: 'particle', num_items: 95000, passthrough: false}, {name: 'volume', type: 'volume', num_items: 1, passthrough: false}],
+        params_spec: {}, params_base: {refine_symmetry: {value: 'C1'}, sigma_prior_r: {value: 15}, sigma_prior_s: {value: 7}, compute_num_gpus: {value: 4}}}),
+    ]);
+
+    const cards = await h2.cards();
+    const t1 = cards.includes('J1') ? await h2.cardText('J1') : '';
+    const t2 = cards.includes('J2') ? await h2.cardText('J2') : '';
+    const t6 = cards.includes('J6') ? await h2.cardText('J6') : '';
+    const t10 = cards.includes('J10') ? await h2.cardText('J10') : '';
+    const t18 = cards.includes('J18') ? await h2.cardText('J18') : '';
+    const t22 = cards.includes('J22') ? await h2.cardText('J22') : '';
+    const t44 = cards.includes('J44') ? await h2.cardText('J44') : '';
+    const stgs = await o.p.$$eval('#jobList li', ls => Object.fromEntries(ls.map(li => [li.dataset.job, li.querySelector('.stg').textContent])));
+    const ph18 = await o.p.$eval('#jobList li[data-job="J18"] input.jobLabel', el => el.placeholder);
+    const opt44 = await o.p.$eval('#finalSel option[value="J44"]', el => el.textContent);
+
+    // Custom jobLabel still overrides humanized title, and clearing restores humanized title
+    const sel18 = '#jobList li[data-job="J18"] input.jobLabel';
+    await o.p.fill(sel18, 'apo C1');
+    await o.p.press(sel18, 'Tab');
+    const t18Custom = await h2.cardText('J18');
+    await o.p.fill(sel18, '');
+    await o.p.press(sel18, 'Tab');
+
+    const partABC = JSON.stringify(cards) === JSON.stringify(['J1', 'J2', 'J6', 'J10', 'J18', 'J22', 'J44']) &&
+      t1.includes('Import Movies') && !/New Job|\[object/i.test(t1) && t1.includes('300 kV · 52 e⁻/Å²') &&
+      t2.includes('Patch Motion Correction') && !/New Job/i.test(t2) && t2.includes('2× F-crop') && !/\b0\b/.test(t2) &&
+      t6.includes('Extract From Micrographs') && t6.includes('box 256 px · crop 128 px') &&
+      t10.startsWith('3D classification') && stgs.J10 === '3D classification' && stgs.J11 === 'Other' &&
+      t18.includes('Homogeneous Refinement') && !/New Job/i.test(t18) && ph18 === 'Homogeneous Refinement' &&
+      t18.includes('C1 symmetry') && !/\b15\s*°|\b7\s*Å/.test(t18) &&
+      t18Custom.includes('J18 · apo C1') && !t18Custom.includes('Homogeneous Refinement') &&
+      t22.includes('Non-uniform Refinement') && t22.includes('C2 symmetry') && !t22.includes('C1 symmetry') &&
+      t44.includes('Local Refinement') && !/New Job/i.test(t44) && opt44.includes('Local Refinement') &&
+      t44.includes('C1 symmetry') && /\b15\s*°/.test(t44) && /\b7\s*Å/.test(t44);
+
+    // (d) Select J18 in #jobList without stealing jobLabel focus, save #stepParams note via #stepSave, verify invariants & round-trip
+    await o.p.click(sel18);
+    const uiSel = await o.p.evaluate(() => ({
+      focusedLabel: !!(document.activeElement && document.activeElement.matches('#jobList li[data-job="J18"] input.jobLabel')),
+      boxOpen: document.getElementById('stepBox').open,
+      saveHidden: document.getElementById('stepSave').hidden,
+      saveText: document.getElementById('stepSave').textContent,
+      delHidden: document.getElementById('stepDel').hidden,
+      upHidden: document.getElementById('stepUp').hidden,
+      downHidden: document.getElementById('stepDown').hidden,
+      paramsVal: document.getElementById('stepParams').value,
+    }));
+    await o.p.fill('#stepParams', '  catalytic mask  ');
+    await o.p.click('#stepSave');
+    const t18Note = await h2.cardText('J18');
+    const f18 = await h2.flowText('J18'), f22 = await h2.flowText('J22');
+
+    await o.p.selectOption('#o-widthMM', '89');
+    const boxes89 = await h2.svgBoxes(await h2.exportSvg());
+    await o.p.selectOption('#o-widthMM', '183');
+    const svgBefore = await h2.svg();
+    const projDl = await h2.download('#projSave');
+    const proj = JSON.parse(projDl.buf.toString('utf8'));
+    await o.p.click('#clearBtn');
+    const afterClear = await o.p.evaluate(() => ({
+      saveHidden: document.getElementById('stepSave').hidden,
+      paramsVal: document.getElementById('stepParams').value,
+      hasSvg: !!document.querySelector('#paper svg'),
+    }));
+
+    await o.p.setInputFiles('#projOpen', {name: 'note-roundtrip.json', mimeType: 'application/json', buffer: projDl.buf});
+    await o.p.waitForTimeout(300);
+    const svgAfter = await h2.svg();
+    await o.p.click('#jobList li[data-job="J18"]');
+    const reopenedParams = await o.p.$eval('#stepParams', el => el.value);
+    const boxes = await h2.svgBoxes(await h2.exportSvg());
+
+    await o.p.fill('#stepParams', '   ');
+    await o.p.click('#stepSave');
+    const t18Cleared = await h2.cardText('J18');
+    const projCleared = JSON.parse((await h2.download('#projSave')).buf.toString('utf8'));
+
+    const j18Proj = proj.jobs && proj.jobs.J18, j44Proj = proj.jobs && proj.jobs.J44;
+    const partD = uiSel.focusedLabel && uiSel.boxOpen && !uiSel.saveHidden && uiSel.saveText === 'Update J18 note' &&
+      uiSel.delHidden && uiSel.upHidden && uiSel.downHidden && uiSel.paramsVal === '' &&
+      t18Note.includes('Homogeneous Refinement') && t18Note.includes('C1 symmetry · catalytic mask') &&
+      f18 === '95,000 particles (52.8%)' && f22 === '95,000 particles (100%)' &&
+      proj.schemaVersion === 1 && j18Proj && j18Proj.type === 'homo_refine_new' &&
+      JSON.stringify(j18Proj.parents) === JSON.stringify(['J10']) &&
+      j18Proj.output_result_groups.length === 2 && j18Proj.output_result_groups[0].num_items === 95000 &&
+      !j18Proj.manual && !j18Proj.auto && j18Proj.note === 'catalytic mask' &&
+      j44Proj && j44Proj.params_base && !('compute_num_gpus' in j44Proj.params_base) &&
+      afterClear.saveHidden && afterClear.paramsVal === '' && !afterClear.hasSvg &&
+      svgAfter === svgBefore && reopenedParams === 'catalytic mask' &&
+      boxes89.clipped.length === 0 && pairOverlaps(boxes89.cards).length === 0 &&
+      boxes.clipped.length === 0 && pairOverlaps(boxes.cards).length === 0 &&
+      !t18Cleared.includes('catalytic mask') && t18Cleared.includes('C1 symmetry') &&
+      projCleared.jobs.J18.note === undefined && o.errs.length === 0;
+
+    check('params-base-placeholder-title-and-note', partABC && partD,
+      JSON.stringify({partABC, partD, f18, f22, uiSel, t18Note, afterClear, reopenedParams, clip89: boxes89.clipped, clip: boxes.clipped, errs: o.errs}));
+  });
   await o.close();
 });

@@ -24,7 +24,7 @@ Click **Add files** (or drag files onto the page) to upload local `.mrc`/`.map` 
 
 **2. Choose the final job**
 
-The **Final job** menu starts at the newest completed refinement or post-processing job. The figure shows that job and every job that led to it, oldest first. Other jobs (dead ends, test runs) are hidden and counted in a footnote; tick **Show side branches** to see them dashed and grey. Type a short label next to any job in the **Jobs** list (for example `C2, masked`) to replace its title on the card while keeping the job id; clear the box to restore the default title.
+The **Final job** menu starts at the newest completed refinement or post-processing job. The figure shows that job and every job that led to it, oldest first. Other jobs (dead ends, test runs) are hidden and counted in a footnote; tick **Show side branches** to see them dashed and grey. Type a short label next to any job in the **Jobs** list (for example `C2, masked`) to replace its title on the card while keeping the job id; clear the box to restore the default title (auto-generated `"New Job Jxx"` placeholders are replaced with the job type's plain name). Click any job in the **Jobs** list to add or edit a parameter note on its card via **Params** (**Update Jxx note**).
 
 **3. Add the extras**
 
@@ -51,7 +51,7 @@ The **Final job** menu starts at the newest completed refinement or post-process
 
 | File | What is read |
 |---|---|
-| `job.json` (cryoSPARC job document, optional) | Job id, type, title, status, parents, input connections, output groups and their counts, user-set parameters |
+| `job.json` (cryoSPARC job document, optional) | Job id, type, title, status, parents, input connections, output groups and their counts, user-set and default parameters (`params_spec`, `params_base`) |
 | `.mrc`, `.mrcs`, `.map` (also `.gz`) | Header (first 1,024 uncompressed bytes): grid size, mode, pixel size (creates a standalone card when loaded without `job.json`) |
 | `.pdb`, `.ent`, `.cif`, `.mmcif` (also `.gz`) | Model/entry id, polymer chains, residue and non-H atom counts, ligands, mean B-factor (Å²), header `CC_mask` |
 | FSC `.txt`, `.csv`, `.tsv`, `.dat` (also `.gz`) | Wave number or spatial frequency and every FSC column |
