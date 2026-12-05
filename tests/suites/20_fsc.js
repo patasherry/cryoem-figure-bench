@@ -198,4 +198,73 @@ suite('20_fsc', async ({check, attempt, open, H, allJobs, syn, EXP}) => {
     check('fsc-ymin-clip-and-halo', ok, JSON.stringify({r, pMain, pDual, errs: o.errs}));
   });
   await o.close();
+
+  // CryoSPARC v4.5 CSV: fsc_noisesub beats fsc_noisesub_true, sibling shells survive nan/-inf, and #projSave/#projOpen null is safe (#63)
+  o = await open(); h = H(o.p);
+  await attempt('v45-noisesub-and-nan-shells', async () => {
+    await h.loadFiles(allJobs().concat([syn('J13_map_sharp.mrc'), syn('J13_fsc_v45.csv')]));
+    const curvePaths = s => o.p.evaluate(xml => {
+      const doc = new DOMParser().parseFromString(xml, 'image/svg+xml');
+      const g = doc.querySelector('g.fsc');
+      if (!g) return {};
+      const paths = Array.from(g.querySelectorAll('g[clip-path] path')).map(p => {
+        const d = p.getAttribute('d') || '';
+        return {
+          key: (p.getAttribute('stroke') || '') + '|' + (p.getAttribute('stroke-dasharray') || ''),
+          verts: (d.match(/[ML]/g) || []).length,
+          moves: (d.match(/M/g) || []).length,
+        };
+      });
+      const out = {};
+      g.querySelectorAll('g.fscLegItem[data-curve]').forEach(it => {
+        const ln = it.querySelector('line');
+        const k = (ln.getAttribute('stroke') || '') + '|' + (ln.getAttribute('stroke-dasharray') || '');
+        const hit = paths.find(p => p.key === k);
+        if (hit) out[it.getAttribute('data-curve')] = hit;
+      });
+      return out;
+    }, s);
+
+    const defCurve = await o.p.$eval('#fscCurve', s => s.value);
+    const r0 = await res(o.p);
+    const card0 = await h.cardText('J13');
+    const cp0 = await curvePaths(await h.exportSvg());
+
+    // Round-trip 1: default curve (fsc_noisesub), then switch to fsc_noisesub_true after JSON null deserialization
+    const pj1 = await h.download('#projSave');
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'v45_1.json', mimeType: 'application/json', buffer: pj1.buf});
+    await o.p.waitForTimeout(250);
+    const rtCurve1 = await o.p.$eval('#fscCurve', s => s.value);
+    const rRt1 = await res(o.p);
+    const cp1 = await curvePaths(await h.exportSvg());
+
+    await o.p.selectOption('#fscCurve', 'fsc_noisesub_true');
+    const rTrueAfterRt1 = await res(o.p);
+    const cpTrue1 = await curvePaths(await h.exportSvg());
+
+    // Round-trip 2: save and reopen while fsc_noisesub_true is active
+    const pj2 = await h.download('#projSave');
+    await o.p.click('#clearBtn');
+    await o.p.setInputFiles('#projOpen', {name: 'v45_2.json', mimeType: 'application/json', buffer: pj2.buf});
+    await o.p.waitForTimeout(250);
+    const rtCurve2 = await o.p.$eval('#fscCurve', s => s.value);
+    const rTrueRt2 = await res(o.p);
+    const cp2 = await curvePaths(await h.exportSvg());
+
+    const allFinite32 = cp => ['fsc_nomask', 'fsc_loosemask', 'fsc_tightmask', 'fsc_noisesub_raw', 'fsc_noisesub']
+      .every(k => cp[k] && cp[k].verts === 32 && cp[k].moves === 1);
+    const trueGap30 = cp => !!(cp.fsc_noisesub_true && cp.fsc_noisesub_true.verts === 30 && cp.fsc_noisesub_true.moves === 2);
+
+    const ok = defCurve === 'fsc_noisesub' &&
+      near(r0, EXP.fsc_v45_res_A, 0.01) &&
+      card0.includes('Resolution ' + EXP.fsc_v45_res_A.toFixed(2) + ' Å') &&
+      allFinite32(cp0) && trueGap30(cp0) &&
+      rtCurve1 === 'fsc_noisesub' && near(rRt1, EXP.fsc_v45_res_A, 0.01) && allFinite32(cp1) && trueGap30(cp1) &&
+      near(rTrueAfterRt1, EXP.fsc_v45_res_A, 0.01) && allFinite32(cpTrue1) && trueGap30(cpTrue1) &&
+      rtCurve2 === 'fsc_noisesub_true' && near(rTrueRt2, EXP.fsc_v45_res_A, 0.01) && allFinite32(cp2) && trueGap30(cp2) &&
+      o.errs.length === 0;
+    check('v45-noisesub-and-nan-shells', ok, JSON.stringify({defCurve, r0, rtCurve1, rRt1, rTrueAfterRt1, rtCurve2, rTrueRt2, cp0, cp2, errs: o.errs}));
+  });
+  await o.close();
 });

@@ -260,15 +260,21 @@ function mrcHeader(buf) {
 function parseFscText(txt) {
   const lines = txt.split(/\r?\n/).map(l => l.trim()).filter(l => l && !/^#/.test(l));
   if (lines.length < 3) return null;
-  const split = l => l.split(/[\s,;]+/);
-  let names = null, rows = [];
-  lines.forEach(l => { const t = split(l); if (t.every(v => isFinite(+v) && v !== '')) rows.push(t.map(Number)); else if (!rows.length && !names) names = t; });
+  const isNum = v => v !== '' && Number.isFinite(+v);
+  const split = l => /[,;]/.test(l) ? l.split(/[,;]/).map(s => s.trim()) : l.split(/\s+/);
+  let names = null; const rows = [];
+  lines.forEach(l => {
+    const t = split(l);
+    while (t.length > 1 && t[t.length - 1] === '' && (!names || t.length > names.length)) t.pop();
+    if (isNum(t[0]) && t.slice(1).some(isNum)) rows.push(t.map(v => isNum(v) ? +v : NaN));
+    else if (!rows.length && !names && !isNum(t[0])) { while (t.length > 1 && t[t.length - 1] === '') t.pop(); names = t; }
+  });
   if (rows.length < 3) return null;
-  const nc = Math.min(...rows.map(r => r.length));
+  const nc = Math.max(...rows.map(r => r.length));
   if (nc < 2) return null;
   if (!names || names.length < nc) names = ['wave_number'].concat(Array.from({length: nc - 1}, (_, i) => i ? 'fsc_' + (i + 1) : 'fsc'));
   const x = rows.map(r => r[0]), cols = {};
-  for (let c = 1; c < nc; c++) cols[names[c]] = rows.map(r => r[c]);
+  for (let c = 1; c < nc; c++) cols[names[c]] = rows.map(r => c < r.length && Number.isFinite(r[c]) ? r[c] : NaN);
   const h0 = names[0].toLowerCase();
   const xKind = /wave|shell|^k$/.test(h0) ? 'k' : /freq|res|1\/a|inv/.test(h0) ? 'freq' : x.every(v => Number.isInteger(v)) ? 'k' : 'freq';
   return {x, xKind, cols};
@@ -280,12 +286,13 @@ function parseFscXml(txt) {
   if (x.length < 3 || x.some(v => !isFinite(v))) return null;
   return {x, xKind: 'freq', cols: {fsc_corrected: y}};
 }
-/* Which column is drawn by default. ASSUMPTION to verify against a real download: "noisesub"/"corrected" is the corrected curve. */
-const FSC_PREF = [/corrected|noisesub$|noisesub_true/i, /tight/i, /loose/i, /spher/i, /nomask/i];
+/* Which column is drawn by default: CryoSPARC's clamped GSFSC (fsc_noisesub) or "corrected" precedes unclamped fsc_noisesub_true. */
+const FSC_PREF = [/corrected|noisesub$/i, /noisesub_true/i, /tight/i, /loose/i, /spher/i, /nomask/i];
 function defaultCurve(cols) { const ks = Object.keys(cols); for (const re of FSC_PREF) { const k = ks.find(n => re.test(n)); if (k) return k; } return ks[0]; }
 /* First shell where the curve falls from >= thr to < thr, interpolated linearly in x. Returns x at the crossing. */
 function fscCross(x, f, thr) {
-  for (let i = 1; i < f.length; i++) if (f[i - 1] >= thr && f[i] < thr) return x[i - 1] + (f[i - 1] - thr) / (f[i - 1] - f[i]) * (x[i] - x[i - 1]);
+  for (let i = 1; i < f.length; i++) if (Number.isFinite(x[i - 1]) && Number.isFinite(x[i]) && Number.isFinite(f[i - 1]) && Number.isFinite(f[i]) && f[i - 1] >= thr && f[i] < thr)
+    return x[i - 1] + (f[i - 1] - thr) / (f[i - 1] - f[i]) * (x[i] - x[i - 1]);
   return null;
 }
 /* Box and pixel size for an FSC: typed values win, then the header of a map from the same job. */
@@ -657,7 +664,7 @@ function fscPanel(fs, x0, y0, w, h) {
   const legB = g => fsz * 2.55 + (g.rows.length ? g.z * 1.2 + (g.rows.length - 1) * g.lrh + fsz * 0.2 : fsz * 0.2);
   if (h - Tp - legB(leg) < fsz * 4.5 && leg.rows.length > 1) leg = packLeg(Math.max(3.5, (h - Tp - fsz * 7.25) / (leg.rows.length * 1.32)));
   const B = legB(leg), ph = Math.max(fsz * 3, h - Tp - B);
-  const xs = useF ? freq : fs.x, xmax = Math.max(...xs) || 1, ymin = Math.max(-0.2, Math.min(0, ...keys.flatMap(k => fs.cols[k]).map(v => Number.isFinite(v) ? v : 0))), ymax = 1;
+  const xs = useF ? freq : fs.x, xmax = Math.max(...xs.filter(Number.isFinite)) || 1, ymin = Math.max(-0.2, Math.min(0, ...keys.flatMap(k => fs.cols[k]).map(v => Number.isFinite(v) ? v : 0))), ymax = 1;
   const X = v => x0 + L + v / xmax * pw, Y = v => y0 + Tp + (ymax - v) / (ymax - ymin) * ph;
   const cid = 'fscClip-' + (fscPanel.seq = (fscPanel.seq || 0) + 1);
   let s = '<g class="fsc"><defs><clipPath id="' + cid + '"><rect x="' + (x0 + L).toFixed(2) + '" y="' + (y0 + Tp).toFixed(2) + '" width="' + pw.toFixed(2) + '" height="' + ph.toFixed(2) + '"/></clipPath></defs>';
@@ -696,9 +703,12 @@ function fscPanel(fs, x0, y0, w, h) {
   const y143 = Y(0.143); s += '<line x1="' + (x0 + L).toFixed(2) + '" x2="' + (x0 + L + pw).toFixed(2) + '" y1="' + y143.toFixed(2) + '" y2="' + y143.toFixed(2) + '" stroke="#777" stroke-width="0.5" stroke-dasharray="2 2"/>';
   s += '<g clip-path="url(#' + cid + ')">';
   keys.filter(k => k !== curve).concat(keys.filter(k => k === curve)).forEach(k => {
-    const f = fs.cols[k], st = styles[k];
-    const d = f.map((v, j) => (j ? 'L' : 'M') + X(xs[j]).toFixed(2) + ' ' + Y(Number.isFinite(v) ? Math.max(-10, Math.min(10, v)) : 0).toFixed(2)).join('');
-    s += '<path d="' + d + '" fill="none" stroke="' + st.col + '" stroke-width="' + st.sw + '" stroke-linejoin="round"' + (st.dash ? ' stroke-dasharray="' + st.dash + '"' : '') + '/>';
+    const f = fs.cols[k], st = styles[k]; let pen = false, d = '';
+    for (let j = 0; j < f.length; j++) {
+      const v = f[j]; if (!Number.isFinite(v) || !Number.isFinite(xs[j])) { pen = false; continue; }
+      d += (pen ? 'L' : 'M') + X(xs[j]).toFixed(2) + ' ' + Y(Math.max(-10, Math.min(10, v))).toFixed(2); pen = true;
+    }
+    if (d) s += '<path d="' + d + '" fill="none" stroke="' + st.col + '" stroke-width="' + st.sw + '" stroke-linejoin="round"' + (st.dash ? ' stroke-dasharray="' + st.dash + '"' : '') + '/>';
   });
   s += '</g>';
   const r = fscResolution(fs, curve);

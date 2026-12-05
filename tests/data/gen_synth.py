@@ -7,6 +7,7 @@ Writes tests/data/synth/:
   J4_000_exposures_accepted.cs  same group, 4000 rows (an older version), to trigger the mismatch warning
   J13_map_sharp.mrc          64^3 mode-0 map, pixel size 1.06 A
   J13_fsc.txt                FSC text in the GUI's [txt] layout (header + columns)
+  J13_fsc_v45.csv            CryoSPARC v4.5 CSV on half-integer shells with nan/-inf in fsc_noisesub_true
   J13_fsc_corrected.xml      EMDB-friendly FSC XML (x in 1/A)
   J7_2D_classes.png, chimerax_final_fit.png   small images
   expected.json          the answers the suites check, computed here independently of the app
@@ -154,11 +155,29 @@ with open(os.path.join(OUT, 'J13_fsc.txt'), 'w') as f:
 def crossing_res(ks, fs, thr=0.143):
     """First shell where FSC goes from >= thr to < thr, interpolated linearly in wave number."""
     for i in range(1, len(fs)):
-        if fs[i - 1] >= thr and fs[i] < thr:
+        if math.isfinite(fs[i - 1]) and math.isfinite(fs[i]) and fs[i - 1] >= thr and fs[i] < thr:
             k = ks[i - 1] + (fs[i - 1] - thr) / (fs[i - 1] - fs[i]) * (ks[i] - ks[i - 1])
             return BOX * APIX / k
     return None
 expected_fsc = {c: round(crossing_res(K, cols[c]), 4) for c in cols}
+
+# CryoSPARC v4.5 multi-column CSV on half-integer shells 0.5..31.5 with nan/-inf in fsc_noisesub_true (#63)
+K_V45 = [i + 0.5 for i in range(BOX // 2)]
+V45_ORDER = ['fsc_nomask', 'fsc_loosemask', 'fsc_tightmask', 'fsc_noisesub_raw', 'fsc_noisesub_true', 'fsc_noisesub']
+V45_SPEC = {'fsc_nomask': (3.40, 1.6), 'fsc_loosemask': (2.95, 1.4), 'fsc_tightmask': (2.70, 1.3),
+            'fsc_noisesub_raw': (2.68, 1.3), 'fsc_noisesub': (2.65, 1.3)}
+cols_v45 = {name: [round(logistic(k, k0_for(r, w), w), 6) for k in K_V45] for name, (r, w) in V45_SPEC.items()}
+cols_v45['fsc_noisesub_true'] = list(cols_v45['fsc_noisesub'])
+cols_v45['fsc_noisesub_true'][0] = float('nan')    # k = 0.5
+cols_v45['fsc_noisesub_true'][2] = float('-inf')   # k = 2.5
+cols_v45['fsc_noisesub_true'][3] = 0.08            # k = 3.5
+def fmt_fsc_cell(v):
+    return 'nan' if math.isnan(v) else ('-inf' if v == float('-inf') else ('inf' if v == float('inf') else '%.6f' % v))
+with open(os.path.join(OUT, 'J13_fsc_v45.csv'), 'w') as f:
+    f.write('wave_number,' + ','.join(V45_ORDER) + '\n')
+    for i, k in enumerate(K_V45):
+        f.write('%.1f,' % k + ','.join(fmt_fsc_cell(cols_v45[c][i]) for c in V45_ORDER) + '\n')
+expected_fsc_v45 = round(crossing_res(K_V45, cols_v45['fsc_noisesub']), 4)
 
 # EMDB XML: x = spatial frequency 1/A, for the corrected curve
 with open(os.path.join(OUT, 'J13_fsc_corrected.xml'), 'w') as f:
@@ -247,7 +266,7 @@ expected = {
     'path': ['J1', 'J2', 'J3', 'J4', 'J5', 'J6', 'J7', 'J8', 'J9', 'J10', 'J11', 'J12', 'J13', 'J14'],
     'side': ['J15', 'J16'],
     'edge_counts': {'J4>J5': 4390, 'J6>J7': 1744210, 'J8>J9': 912455, 'J10>J11': 512004},
-    'fsc_box': BOX, 'fsc_apix': APIX, 'fsc_res_A': expected_fsc, 'fsc_default': 'fsc_noisesub',
+    'fsc_box': BOX, 'fsc_apix': APIX, 'fsc_res_A': expected_fsc, 'fsc_v45_res_A': expected_fsc_v45, 'fsc_default': 'fsc_noisesub',
     'cs_rows': {'J4_exposures_accepted.cs': 4390, 'J4_000_exposures_accepted.cs': 4000},
     'ctf': {
         'fit_median_A': ctf_j4['fit_median_A'],
